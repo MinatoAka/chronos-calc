@@ -1,6 +1,7 @@
 package chronoscalc
 
 import (
+	"math"
 	"sort"
 	"time"
 )
@@ -56,7 +57,11 @@ func AggregateToWeekly(rows []Candle) []Candle {
 }
 
 // ComputeSupportResistance — cari level S&R dari swing high/low mingguan.
+// tolerancePct harus > 0 dan finite.
 func ComputeSupportResistance(rows []Candle, tolerancePct float64) SRResult {
+	if math.IsNaN(tolerancePct) || math.IsInf(tolerancePct, 0) || tolerancePct <= 0 {
+		return SRResult{Error: "tolerancePct harus > 0 dan finite"}
+	}
 	if len(rows) == 0 {
 		return SRResult{Error: "Data harian kosong"}
 	}
@@ -105,13 +110,13 @@ func ComputeSupportResistance(rows []Candle, tolerancePct float64) SRResult {
 		var res []SRLevel
 		var currentMin, currentMax float64
 		var currentCount int
-		
+
 		clusterTolerance := 1.0 + tolerancePct
 
 		for i, p := range prices {
 			if i == 0 {
 				currentMin, currentMax, currentCount = p, p, 1
-			} else if p <= currentMin*clusterTolerance { 
+			} else if p <= currentMin*clusterTolerance {
 				// FIX: Pastikan currentMax adalah nilai tertinggi dalam cluster, bukan elemen terakhir
 				if p > currentMax {
 					currentMax = p
@@ -131,7 +136,8 @@ func ComputeSupportResistance(rows []Candle, tolerancePct float64) SRResult {
 	cH, cL := cluster(swingHighs), cluster(swingLows)
 	tolerance := currentPrice * tolerancePct
 
-	var resistances, supports []SRLevel
+	resistances := make([]SRLevel, 0)
+	supports := make([]SRLevel, 0)
 	for _, r := range cH {
 		if r.Price > (currentPrice + tolerance) {
 			resistances = append(resistances, r)

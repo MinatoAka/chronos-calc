@@ -3,7 +3,7 @@
 
 Calculator technical analysis library for crypto market — SMA, EMA, seasonality, and weekly support/resistance.
 
-[![Go Version](https://img.shields.io/badge/Go-1.27.3-00ADD8?logo=go)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-1.26.0-00ADD8?logo=go)](https://go.dev/)
 [![Go Reference](https://pkg.go.dev/badge/github.com/MinatoAka/chronos-calc.svg)](https://pkg.go.dev/github.com/MinatoAka/chronos-calc)
 [![Made with Go](https://img.shields.io/badge/Made%20with-Go-00ADD8?logo=go)](https://go.dev/)
 [![Go Tests](https://github.com/MinatoAka/chronos-calc/actions/workflows/go.yml/badge.svg)](https://github.com/MinatoAka/chronos-calc/actions/workflows/go.yml)
@@ -70,8 +70,7 @@ func main() {
   "sma20": 655200000,
   "sma50": 648500000,
   "sma200": 635800000,
-  "rows_count": 1825,
-  "error": ""
+  "rows_count": 1825
 }
 ```
 
@@ -98,8 +97,7 @@ fmt.Println(string(jsonBytes))
   "ema20": 658000000,
   "ema50": 645000000,
   "trend": "BULLISH",
-  "rows_count": 150,
-  "error": ""
+  "rows_count": 150
 }
 ```
 
@@ -110,8 +108,7 @@ fmt.Println(string(jsonBytes))
   "as_of": "2024-12-31",
   "close": 660000000,
   "ema20": 658000000,
-  "cross_type": "BULLISH_CROSS",
-  "error": ""
+  "cross_type": "BULLISH_CROSS"
 }
 ```
 *(CrossType values: `BULLISH_CROSS`, `BEARISH_CROSS`, `NONE`)*
@@ -137,10 +134,8 @@ fmt.Println(string(jsonBytes))
     }
     // ... other months
   ],
-  "months_total": 60,
-  "years_span": "2020-01 s/d 2024-12",
-  "insight": "",
-  "error": ""
+  "months_total": 59,
+  "years_span": "2020-01 s/d 2024-12"
 }
 ```
 
@@ -164,8 +159,7 @@ fmt.Println(string(jsonBytes))
   "supports": [
     { "price": 650300000, "count": 4 },
     { "price": 635800000, "count": 2 }
-  ],
-  "error": ""
+  ]
 }
 ```
 
@@ -178,7 +172,7 @@ fmt.Println(string(jsonBytes))
 | `ComputeTrend` | `ComputeTrend(rows []Candle) TrendResult` | SMA 20/50/200 + metadata |
 | `ComputeEMATrend`| `ComputeEMATrend(rows []Candle) EMATrendResult`| Compare EMA20 vs EMA50 (BULLISH/BEARISH) |
 | `ComputeEMACross`| `ComputeEMACross(rows []Candle) EMACrossResult`| Detect price cross over EMA20 (BULLISH_CROSS/BEARISH_CROSS) |
-| `ComputeSeasonality`| `ComputeSeasonality(rows []Candle) SeasonalityResult` | Monthly return statistics (min 365 days) |
+| `ComputeSeasonality`| `ComputeSeasonality(rows []Candle) SeasonalityResult` | Monthly return statistics (min 365 rows) |
 | `ComputeSupportResistance`| `ComputeSupportResistance(rows []Candle, tolerancePct float64) SRResult` | Weekly swing high/low clustering |
 
 ## Requirements
@@ -186,8 +180,12 @@ fmt.Println(string(jsonBytes))
 * `ComputeTrend`: Minimum 2 candles (returns null for SMA if data < period)
 * `ComputeEMATrend`: Minimum 50 candles
 * `ComputeEMACross`: Minimum 21 candles
-* `ComputeSeasonality`: Minimum 365 days of data
-* `ComputeSupportResistance`: Minimum 10 weeks of data
+* `ComputeSeasonality`: Minimum 365 rows of daily data (about 1 year; 2–3 years recommended). First/last months without a month-end close are excluded.
+* `ComputeSupportResistance`: Minimum 10 weeks of data, with `tolerancePct > 0` and finite.
+
+## Input Contract
+
+Functions expect one pair, `YYYY-MM-DD` dates, unique dates, and closed candles. Analysis functions sort a clone internally; `AggregateToWeekly` expects already-sorted input. Candle validation is the caller's responsibility.
 
 ## Thread Safety
 

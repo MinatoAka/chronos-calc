@@ -6,9 +6,10 @@ import (
 )
 
 // ComputeSeasonality — hitung return bulanan per bulan (Mean, Median, Winrate, N).
+// Bulan pertama/terakhir yang datanya belum sampai akhir bulan tidak dihitung.
 func ComputeSeasonality(rows []Candle) SeasonalityResult {
 	if len(rows) < 365 {
-		return SeasonalityResult{Error: "Data tidak cukup (min 365 hari)"}
+		return SeasonalityResult{Error: "Data tidak cukup (min 365 baris)"}
 	}
 
 	// Clone & sort untuk konsistensi dan mencegah side-effect
@@ -18,8 +19,10 @@ func ComputeSeasonality(rows []Candle) SeasonalityResult {
 		return sortedRows[i].Date < sortedRows[j].Date
 	})
 
-	// Ambil close terakhir per bulan (YYYY-MM) menggunakan time.Parse agar aman
+	// Ambil close terakhir per bulan (YYYY-MM) menggunakan time.Parse agar aman.
+	// monthLastDate dipakai untuk memastikan bulan tersebut sudah lengkap.
 	monthClose := make(map[string]float64)
+	monthLastDate := make(map[string]time.Time)
 	for _, r := range sortedRows {
 		t, err := time.Parse("2006-01-02", r.Date)
 		if err != nil {
@@ -27,6 +30,11 @@ func ComputeSeasonality(rows []Candle) SeasonalityResult {
 		}
 		ym := t.Format("2006-01")
 		monthClose[ym] = r.Close
+		monthLastDate[ym] = t
+	}
+
+	if len(monthClose) == 0 {
+		return SeasonalityResult{Error: "Data tanggal valid tidak cukup"}
 	}
 
 	var sortedYM []string
@@ -34,6 +42,18 @@ func ComputeSeasonality(rows []Candle) SeasonalityResult {
 		sortedYM = append(sortedYM, ym)
 	}
 	sort.Strings(sortedYM)
+
+	// Return bulanan hanya akurat kalau close yang dipakai adalah close akhir bulan.
+	// Jadi buang bulan pertama/terakhir yang datanya belum sampai akhir bulan.
+	if !isMonthEnd(monthLastDate[sortedYM[0]]) {
+		sortedYM = sortedYM[1:]
+	}
+	if len(sortedYM) > 0 && !isMonthEnd(monthLastDate[sortedYM[len(sortedYM)-1]]) {
+		sortedYM = sortedYM[:len(sortedYM)-1]
+	}
+	if len(sortedYM) < 2 {
+		return SeasonalityResult{Error: "Data bulanan tidak cukup"}
+	}
 
 	// Hitung return bulanan
 	var monthlyReturns []struct {
@@ -108,4 +128,9 @@ func ComputeSeasonality(rows []Candle) SeasonalityResult {
 		MonthsTotal: len(monthlyReturns),
 		YearsSpan:   yearsSpan,
 	}
+}
+
+// isMonthEnd — true kalau t adalah hari terakhir pada bulannya.
+func isMonthEnd(t time.Time) bool {
+	return t.AddDate(0, 0, 1).Month() != t.Month()
 }

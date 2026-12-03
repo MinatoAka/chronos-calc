@@ -3,10 +3,10 @@ package chronoscalc
 import "sort"
 
 // CalculateEMA — Exponential Moving Average dari data closes.
-// Return nil jika data kurang dari period.
+// Return nil jika period <= 0 atau data kurang dari period.
 // Menggunakan rata-rata sederhana (SMA) sebagai seed awal untuk akurasi.
 func CalculateEMA(closes []float64, period int) *float64 {
-	if len(closes) < period {
+	if period <= 0 || period > len(closes) {
 		return nil
 	}
 
@@ -30,7 +30,7 @@ func CalculateEMA(closes []float64, period int) *float64 {
 
 // calculateEMASeries — return slice EMA sepanjang data (khusus buat deteksi cross).
 func calculateEMASeries(closes []float64, period int) []float64 {
-	if len(closes) < period {
+	if period <= 0 || period > len(closes) {
 		return nil
 	}
 
