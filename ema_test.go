@@ -29,13 +29,44 @@ func TestCalculateEMA(t *testing.T) {
 		t.Errorf("Expected nil untuk data < period, got %v", *res)
 	}
 
-	// 2. Test data cukup (harus return nilai)
+	// 2. Test period tidak valid (harus return nil, bukan NaN/panic)
+	for _, period := range []int{0, -1, 4} {
+		if res := CalculateEMA([]float64{1, 2, 3}, period); res != nil {
+			t.Errorf("period %d: expected nil, got %v", period, *res)
+		}
+	}
+
+	// 3. Test nilai EMA eksak (closes 1..10, period 5 -> 8.0)
 	closes := make([]float64, 10)
 	for i := range closes {
 		closes[i] = float64(i + 1)
 	}
-	if res := CalculateEMA(closes, 5); res == nil {
-		t.Error("Expected non-nil EMA untuk data >= period")
+	res := CalculateEMA(closes, 5)
+	if res == nil {
+		t.Fatal("Expected non-nil EMA untuk data >= period")
+	}
+	if *res != 8.0 {
+		t.Errorf("EMA = %v, mau 8.0", *res)
+	}
+}
+
+func TestCalculateEMASeries(t *testing.T) {
+	closes := []float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	series := calculateEMASeries(closes, 5)
+	if len(series) != len(closes) {
+		t.Fatalf("panjang series = %d, mau %d", len(series), len(closes))
+	}
+	want := []float64{3, 3, 3, 3, 3, 4, 5, 6, 7, 8}
+	for i := range want {
+		if series[i] != want[i] {
+			t.Errorf("series[%d] = %v, mau %v", i, series[i], want[i])
+		}
+	}
+
+	for _, period := range []int{0, -1, 11} {
+		if got := calculateEMASeries(closes, period); got != nil {
+			t.Errorf("period %d: expected nil series, got %v", period, got)
+		}
 	}
 }
 
@@ -105,5 +136,51 @@ func TestComputeEMACross(t *testing.T) {
 	resNone := ComputeEMACross(candlesNone)
 	if resNone.Error != "" || resNone.CrossType != "NONE" {
 		t.Errorf("Expected NONE, got %s (err: %s)", resNone.CrossType, resNone.Error)
+	}
+}
+
+func TestComputeEMATrendDoesNotMutateInput(t *testing.T) {
+	rows := generateCandles(60, 100)
+	// Balik urutan supaya fungsi harus sort internal.
+	for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+		rows[i], rows[j] = rows[j], rows[i]
+	}
+	before := append([]Candle(nil), rows...)
+
+	res := ComputeEMATrend(rows)
+	if res.Error != "" {
+		t.Fatalf("Error: %s", res.Error)
+	}
+	if res.AsOf != generateCandles(60, 100)[59].Date {
+		t.Errorf("AsOf = %q, mau tanggal terakhir", res.AsOf)
+	}
+	for i := range rows {
+		if rows[i] != before[i] {
+			t.Fatalf("input berubah di index %d", i)
+		}
+	}
+}
+
+func TestComputeEMACrossMinimum(t *testing.T) {
+	res := ComputeEMACross(generateCandles(21, 100))
+	if res.Error != "" {
+		t.Fatalf("Error: %s", res.Error)
+	}
+	if res.EMA20 == nil {
+		t.Fatal("EMA20 harus terisi")
+	}
+}
+
+func TestComputeEMACrossNoneWhenPriceStaysAbove(t *testing.T) {
+	rows := generateCandles(25, 100)
+	rows[23].Close = 120
+	rows[24].Close = 130
+
+	res := ComputeEMACross(rows)
+	if res.Error != "" {
+		t.Fatalf("Error: %s", res.Error)
+	}
+	if res.CrossType != "NONE" {
+		t.Errorf("CrossType = %s, mau NONE", res.CrossType)
 	}
 }

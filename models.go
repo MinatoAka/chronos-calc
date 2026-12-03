@@ -69,10 +69,10 @@ type EMATrendResult struct {
 
 // EMACrossResult — hasil deteksi harga (Close) nembus EMA20.
 type EMACrossResult struct {
-	Pair      string  `json:"pair"`
-	AsOf      string  `json:"as_of"`
-	Close     float64 `json:"close"`
+	Pair      string   `json:"pair"`
+	AsOf      string   `json:"as_of"`
+	Close     float64  `json:"close"`
 	EMA20     *float64 `json:"ema20"`
-	CrossType string  `json:"cross_type"` // "BULLISH_CROSS" | "BEARISH_CROSS" | "NONE"
-	Error     string  `json:"error,omitempty"`
+	CrossType string   `json:"cross_type"` // "BULLISH_CROSS" | "BEARISH_CROSS" | "NONE"
+	Error     string   `json:"error,omitempty"`
 }
