@@ -1,154 +1,105 @@
 package chronoscalc
 
-import "sort"
+import "fmt"
 
-// CalculateEMA — Exponential Moving Average dari data closes.
-// Return nil jika period <= 0 atau data kurang dari period.
-// Menggunakan rata-rata sederhana (SMA) sebagai seed awal untuk akurasi.
-func CalculateEMA(closes []float64, period int) *float64 {
-	if period <= 0 || period > len(closes) {
-		return nil
-	}
-
-	// Multiplier (k)
-	k := 2.0 / float64(period+1)
-
-	// Seed dengan rata-rata (SMA) dari data awal
-	var sum float64
-	for i := 0; i < period; i++ {
-		sum += closes[i]
-	}
-	ema := sum / float64(period)
-
-	// Hitung EMA secara berurutan sampai data terakhir
-	for i := period; i < len(closes); i++ {
-		ema = closes[i]*k + ema*(1-k)
-	}
-
-	return &ema
+// EMATrend membandingkan EMA20 dan EMA50 terakhir.
+func EMATrend(rows []Candle) (EMATrendResult, error) {
+	return EMATrendWith(rows, 20, 50)
 }
 
-// calculateEMASeries — return slice EMA sepanjang data (khusus buat deteksi cross).
-func calculateEMASeries(closes []float64, period int) []float64 {
-	if period <= 0 || period > len(closes) {
-		return nil
+// EMATrendWith membandingkan dua EMA dengan periode bebas.
+// short harus lebih kecil dari long.
+func EMATrendWith(rows []Candle, short, long int) (EMATrendResult, error) {
+	if short <= 0 || long <= 0 {
+		return EMATrendResult{}, fmt.Errorf("%w: period harus > 0", ErrInvalidPeriod)
+	}
+	if short >= long {
+		return EMATrendResult{}, fmt.Errorf("%w: short (%d) harus lebih kecil dari long (%d)", ErrInvalidOption, short, long)
 	}
 
-	k := 2.0 / float64(period+1)
-	result := make([]float64, len(closes))
-
-	// Seed
-	var sum float64
-	for i := 0; i < period; i++ {
-		sum += closes[i]
+	norm, err := normalize(rows)
+	if err != nil {
+		return EMATrendResult{}, err
 	}
-	smaSeed := sum / float64(period)
-
-	// Isi index < period dengan seed (biar slice utuh)
-	for i := 0; i < period; i++ {
-		result[i] = smaSeed
+	if len(norm) < long {
+		return EMATrendResult{}, fmt.Errorf("%w: butuh minimal %d candle, tersedia %d", ErrNotEnoughData, long, len(norm))
 	}
 
-	// Hitung EMA
-	for i := period; i < len(closes); i++ {
-		result[i] = closes[i]*k + result[i-1]*(1-k)
+	closes := closesOf(norm)
+	shortEMA, err := EMA(closes, short)
+	if err != nil {
+		return EMATrendResult{}, err
+	}
+	longEMA, err := EMA(closes, long)
+	if err != nil {
+		return EMATrendResult{}, err
 	}
 
-	return result
-}
-
-// ComputeEMATrend — Mode 1: Bandingkan EMA20 & EMA50 terakhir.
-func ComputeEMATrend(rows []Candle) EMATrendResult {
-	if len(rows) < 50 {
-		return EMATrendResult{Error: "Data tidak cukup (min 50 candle)"}
+	trend := TrendNeutral
+	switch {
+	case shortEMA > longEMA:
+		trend = TrendBullish
+	case shortEMA < longEMA:
+		trend = TrendBearish
 	}
 
-	// Clone & sort ASC (mencegah side-effect)
-	sortedRows := make([]Candle, len(rows))
-	copy(sortedRows, rows)
-	sort.Slice(sortedRows, func(i, j int) bool {
-		return sortedRows[i].Date < sortedRows[j].Date
-	})
-
-	closes := make([]float64, len(sortedRows))
-	for i, r := range sortedRows {
-		closes[i] = r.Close
-	}
-
-	last := sortedRows[len(sortedRows)-1]
-
-	ema20 := CalculateEMA(closes, 20)
-	ema50 := CalculateEMA(closes, 50)
-
-	trend := "NEUTRAL"
-	if ema20 != nil && ema50 != nil {
-		if *ema20 > *ema50 {
-			trend = "BULLISH"
-		} else if *ema20 < *ema50 {
-			trend = "BEARISH"
-		}
-	}
-
+	last := norm[len(norm)-1]
 	return EMATrendResult{
-		Pair:      last.Pair,
-		AsOf:      last.Date,
-		Close:     last.Close,
-		EMA20:     ema20,
-		EMA50:     ema50,
-		Trend:     trend,
-		RowsCount: len(sortedRows),
-	}
+		Pair:        last.Pair,
+		AsOf:        last.Date,
+		Close:       last.Close,
+		ShortPeriod: short,
+		LongPeriod:  long,
+		ShortEMA:    ptr(shortEMA),
+		LongEMA:     ptr(longEMA),
+		Trend:       trend,
+		RowsCount:   len(norm),
+	}, nil
 }
 
-// ComputeEMACross — Mode 2: Deteksi harga (Close) nembus EMA20 (Hari ini vs Kemarin).
-func ComputeEMACross(rows []Candle) EMACrossResult {
-	// Butuh min 21 candle (20 buat hitung EMA pertama, +1 buat bandingin kemarin)
-	if len(rows) < 21 {
-		return EMACrossResult{Error: "Data tidak cukup (min 21 candle untuk deteksi cross)"}
+// EMACross mendeteksi apakah Close terakhir menembus EMA20.
+func EMACross(rows []Candle) (EMACrossResult, error) {
+	return EMACrossWith(rows, 20)
+}
+
+// EMACrossWith mendeteksi perpotongan Close dengan EMA pada periode tertentu.
+func EMACrossWith(rows []Candle, period int) (EMACrossResult, error) {
+	if period <= 0 {
+		return EMACrossResult{}, fmt.Errorf("%w: period harus > 0", ErrInvalidPeriod)
 	}
 
-	// Clone & sort ASC
-	sortedRows := make([]Candle, len(rows))
-	copy(sortedRows, rows)
-	sort.Slice(sortedRows, func(i, j int) bool {
-		return sortedRows[i].Date < sortedRows[j].Date
-	})
-
-	closes := make([]float64, len(sortedRows))
-	for i, r := range sortedRows {
-		closes[i] = r.Close
+	norm, err := normalize(rows)
+	if err != nil {
+		return EMACrossResult{}, err
+	}
+	if len(norm) < period+1 {
+		return EMACrossResult{}, fmt.Errorf("%w: butuh minimal %d candle, tersedia %d", ErrNotEnoughData, period+1, len(norm))
 	}
 
-	// Hitung series EMA20
-	ema20Series := calculateEMASeries(closes, 20)
-	if ema20Series == nil {
-		return EMACrossResult{Error: "Gagal menghitung EMA series"}
+	closes := closesOf(norm)
+	series, err := emaSeries(closes, period)
+	if err != nil {
+		return EMACrossResult{}, err
 	}
 
-	lastIdx := len(closes) - 1
-	prevIdx := lastIdx - 1
-
-	lastClose := closes[lastIdx]
-	prevClose := closes[prevIdx]
-	lastEMA := ema20Series[lastIdx]
-	prevEMA := ema20Series[prevIdx]
-
-	// Logika Cross:
-	// Bullish: Kemarin Close < EMA, Hari ini Close > EMA
-	// Bearish: Kemarin Close > EMA, Hari ini Close < EMA
-	crossType := "NONE"
-	if prevClose < prevEMA && lastClose > lastEMA {
-		crossType = "BULLISH_CROSS"
-	} else if prevClose > prevEMA && lastClose < lastEMA {
-		crossType = "BEARISH_CROSS"
+	last := len(closes) - 1
+	res := EMACrossResult{
+		Pair:      norm[last].Pair,
+		AsOf:      norm[last].Date,
+		Close:     closes[last],
+		PrevClose: closes[last-1],
+		Period:    period,
+		EMA:       ptr(series[last]),
+		PrevEMA:   ptr(series[last-1]),
+		CrossType: CrossNone,
+		RowsCount: len(norm),
 	}
 
-	last := sortedRows[len(sortedRows)-1]
-	return EMACrossResult{
-		Pair:      last.Pair,
-		AsOf:      last.Date,
-		Close:     last.Close,
-		EMA20:     &lastEMA,
-		CrossType: crossType,
+	switch {
+	case res.PrevClose < *res.PrevEMA && res.Close > *res.EMA:
+		res.CrossType = CrossBullish
+	case res.PrevClose > *res.PrevEMA && res.Close < *res.EMA:
+		res.CrossType = CrossBearish
 	}
+	return res, nil
 }

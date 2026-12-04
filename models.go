@@ -1,18 +1,46 @@
 package chronoscalc
 
-// Candle — satu candle OHLCV.
-type Candle struct {
-	Date   string  `json:"date"`
-	Pair   string  `json:"pair"`
-	Open   float64 `json:"open"`
-	High   float64 `json:"high"`
-	Low    float64 `json:"low"`
-	Close  float64 `json:"close"`
-	Volume float64 `json:"volume"`
-}
+import "errors"
 
-// TrendResult — hasil analisis tren (SMA 20/50/200).
-type TrendResult struct {
+// Sentinel error yang bisa dicek dengan errors.Is.
+var (
+	ErrNoData        = errors.New("chronos-calc: data kosong")
+	ErrNotEnoughData = errors.New("chronos-calc: data tidak cukup")
+	ErrInvalidPeriod = errors.New("chronos-calc: period tidak valid")
+	ErrInvalidCandle = errors.New("chronos-calc: candle tidak valid")
+	ErrInvalidOption = errors.New("chronos-calc: opsi tidak valid")
+)
+
+// Jumlah candle minimum untuk fungsi dengan periode bawaan.
+const (
+	// MinCandlesEMATrend adalah minimum untuk EMATrend (EMA20 vs EMA50).
+	MinCandlesEMATrend = 50
+	// MinCandlesEMACross adalah minimum untuk EMACross dengan periode 20.
+	MinCandlesEMACross = 21
+	// MinCandlesSeasonality adalah minimum baris harian untuk Seasonality.
+	MinCandlesSeasonality = 365
+)
+
+// Trend adalah arah tren hasil perbandingan dua moving average.
+type Trend string
+
+const (
+	TrendBullish Trend = "BULLISH"
+	TrendBearish Trend = "BEARISH"
+	TrendNeutral Trend = "NEUTRAL"
+)
+
+// CrossType adalah hasil deteksi perpotongan harga dengan moving average.
+type CrossType string
+
+const (
+	CrossNone    CrossType = "NONE"
+	CrossBullish CrossType = "BULLISH_CROSS"
+	CrossBearish CrossType = "BEARISH_CROSS"
+)
+
+// SMATrendResult adalah hasil analisis SMA 20/50/200.
+type SMATrendResult struct {
 	Pair      string   `json:"pair"`
 	AsOf      string   `json:"as_of"`
 	Close     float64  `json:"close"`
@@ -20,59 +48,95 @@ type TrendResult struct {
 	SMA50     *float64 `json:"sma50"`
 	SMA200    *float64 `json:"sma200"`
 	RowsCount int      `json:"rows_count"`
-	Error     string   `json:"error,omitempty"`
 }
 
-// SeasonalityRow — satu baris matriks musiman (per bulan).
+// EMATrendResult adalah hasil perbandingan dua EMA.
+//
+// ShortPeriod/LongPeriod diisi supaya hasil tetap jelas walaupun periode
+// dikustomisasi lewat EMATrendWith.
+type EMATrendResult struct {
+	Pair        string   `json:"pair"`
+	AsOf        string   `json:"as_of"`
+	Close       float64  `json:"close"`
+	ShortPeriod int      `json:"short_period"`
+	LongPeriod  int      `json:"long_period"`
+	ShortEMA    *float64 `json:"short_ema"`
+	LongEMA     *float64 `json:"long_ema"`
+	Trend       Trend    `json:"trend"`
+	RowsCount   int      `json:"rows_count"`
+}
+
+// EMACrossResult adalah hasil deteksi harga (Close) yang menembus EMA.
+type EMACrossResult struct {
+	Pair      string    `json:"pair"`
+	AsOf      string    `json:"as_of"`
+	Close     float64   `json:"close"`
+	PrevClose float64   `json:"prev_close"`
+	Period    int       `json:"period"`
+	EMA       *float64  `json:"ema"`
+	PrevEMA   *float64  `json:"prev_ema"`
+	CrossType CrossType `json:"cross_type"`
+	RowsCount int       `json:"rows_count"`
+}
+
+// SeasonalityRow adalah statistik return untuk satu bulan kalender.
 type SeasonalityRow struct {
-	Bulan   string   `json:"bulan"`
+	Month   int      `json:"month"`
+	Name    string   `json:"name"`
 	Mean    *float64 `json:"mean"`
 	Median  *float64 `json:"median"`
 	Winrate *float64 `json:"winrate"`
 	N       int      `json:"n"`
 }
 
-// SeasonalityResult — hasil analisis musiman.
+// SeasonalityResult adalah hasil analisis musiman bulanan.
 type SeasonalityResult struct {
 	Matrix      []SeasonalityRow `json:"matrix"`
 	MonthsTotal int              `json:"months_total"`
-	YearsSpan   string           `json:"years_span"`
-	Insight     string           `json:"insight,omitempty"` // diisi oleh caller
-	Error       string           `json:"error,omitempty"`
+	FromMonth   string           `json:"from_month"` // YYYY-MM
+	ToMonth     string           `json:"to_month"`   // YYYY-MM
 }
 
-// SRLevel — satu level support atau resistance.
+// SRLevel adalah satu level support atau resistance.
 type SRLevel struct {
 	Price float64 `json:"price"`
 	Count int     `json:"count"`
 }
 
-// SRResult — hasil analisis support & resistance mingguan.
+// SRResult adalah hasil analisis support & resistance mingguan.
 type SRResult struct {
 	CurrentPrice float64   `json:"current_price"`
 	Resistances  []SRLevel `json:"resistances"`
 	Supports     []SRLevel `json:"supports"`
-	Error        string    `json:"error,omitempty"`
+	WeeksCount   int       `json:"weeks_count"`
 }
 
-// EMATrendResult — hasil perbandingan EMA20 & EMA50.
-type EMATrendResult struct {
-	Pair      string   `json:"pair"`
-	AsOf      string   `json:"as_of"`
-	Close     float64  `json:"close"`
-	EMA20     *float64 `json:"ema20"`
-	EMA50     *float64 `json:"ema50"`
-	Trend     string   `json:"trend"` // "BULLISH" | "BEARISH" | "NEUTRAL"
-	RowsCount int      `json:"rows_count"`
-	Error     string   `json:"error,omitempty"`
+// SROptions mengatur perilaku SupportResistance.
+//
+// TolerancePct wajib diisi (> 0 dan finite). Field lain boleh nol dan akan
+// memakai nilai bawaan: Window 2, MaxLevels 2, MinWeeks 10.
+type SROptions struct {
+	TolerancePct float64
+	Window       int
+	MaxLevels    int
+	MinWeeks     int
 }
 
-// EMACrossResult — hasil deteksi harga (Close) nembus EMA20.
-type EMACrossResult struct {
-	Pair      string   `json:"pair"`
-	AsOf      string   `json:"as_of"`
-	Close     float64  `json:"close"`
-	EMA20     *float64 `json:"ema20"`
-	CrossType string   `json:"cross_type"` // "BULLISH_CROSS" | "BEARISH_CROSS" | "NONE"
-	Error     string   `json:"error,omitempty"`
+const (
+	defaultSRWindow    = 2
+	defaultSRMaxLevels = 2
+	defaultSRMinWeeks  = 10
+)
+
+func (o SROptions) withDefaults() SROptions {
+	if o.Window == 0 {
+		o.Window = defaultSRWindow
+	}
+	if o.MaxLevels == 0 {
+		o.MaxLevels = defaultSRMaxLevels
+	}
+	if o.MinWeeks == 0 {
+		o.MinWeeks = defaultSRMinWeeks
+	}
+	return o
 }

@@ -1,79 +1,62 @@
 package chronoscalc
 
 import (
+	"errors"
 	"testing"
-	"time"
 )
 
-func TestCalculateSMANotEnoughData(t *testing.T) {
-	closes := []float64{1, 2, 3}
-	if CalculateSMA(closes, 20) != nil {
-		t.Error("harusnya nil kalau data kurang")
+func TestSMATrend(t *testing.T) {
+	closes := make([]float64, 250)
+	for i := range closes {
+		closes[i] = float64(101 + i)
+	}
+	rows := candlesFromCloses(closes)
+
+	got, err := SMATrend(rows)
+	if err != nil {
+		t.Fatalf("SMATrend: %v", err)
+	}
+	if got.RowsCount != 250 {
+		t.Errorf("RowsCount = %d, mau 250", got.RowsCount)
+	}
+	if got.AsOf != day(250) || got.Close != 350 {
+		t.Errorf("metadata = (%s, %v), mau (%s, 350)", got.AsOf, got.Close, day(250))
+	}
+	if got.SMA20 == nil || *got.SMA20 != 340.5 {
+		t.Errorf("SMA20 = %v, mau 340.5", got.SMA20)
+	}
+	if got.SMA50 == nil || *got.SMA50 != 325.5 {
+		t.Errorf("SMA50 = %v, mau 325.5", got.SMA50)
+	}
+	if got.SMA200 == nil || *got.SMA200 != 250.5 {
+		t.Errorf("SMA200 = %v, mau 250.5", got.SMA200)
 	}
 }
 
-func TestCalculateSMAInvalidPeriod(t *testing.T) {
-	closes := []float64{1, 2, 3}
-	for _, period := range []int{0, -1, 4} {
-		if got := CalculateSMA(closes, period); got != nil {
-			t.Errorf("period %d: expected nil, got %v", period, *got)
-		}
+func TestSMATrendShortDataLeavesNil(t *testing.T) {
+	got, err := SMATrend(candlesFromCloses([]float64{100, 101, 102}))
+	if err != nil {
+		t.Fatalf("SMATrend: %v", err)
+	}
+	if got.SMA20 != nil || got.SMA50 != nil || got.SMA200 != nil {
+		t.Error("SMA yang datanya kurang harus nil")
 	}
 }
 
-func TestCalculateSMA(t *testing.T) {
-	closes := []float64{1, 2, 3, 4, 5}
-	sma := CalculateSMA(closes, 5)
-	if sma == nil || *sma != 3.0 {
-		t.Errorf("SMA = %v, mau 3.0", sma)
-	}
-}
-
-func TestComputeTrend(t *testing.T) {
-	var rows []Candle
-	for i := 1; i <= 250; i++ {
-		rows = append(rows, Candle{
-			Date:  dateAdd(i),
-			Pair:  "BTCIDR",
-			Close: float64(100 + i),
-		})
-	}
-
-	trend := ComputeTrend(rows)
-	if trend.Error != "" {
-		t.Fatalf("Error: %s", trend.Error)
-	}
-	if trend.RowsCount != 250 {
-		t.Errorf("RowsCount = %d, mau 250", trend.RowsCount)
-	}
-	if trend.AsOf != dateAdd(250) || trend.Close != 350 {
-		t.Errorf("metadata = (%s, %v), mau (%s, 350)", trend.AsOf, trend.Close, dateAdd(250))
-	}
-	if trend.SMA20 == nil || *trend.SMA20 != 340.5 {
-		t.Errorf("SMA20 = %v, mau 340.5", trend.SMA20)
-	}
-	if trend.SMA50 == nil || *trend.SMA50 != 325.5 {
-		t.Errorf("SMA50 = %v, mau 325.5", trend.SMA50)
-	}
-	if trend.SMA200 == nil || *trend.SMA200 != 250.5 {
-		t.Errorf("SMA200 = %v, mau 250.5", trend.SMA200)
-	}
-}
-
-func TestComputeTrendSortsAndDoesNotMutate(t *testing.T) {
+func TestSMATrendSortsAndDoesNotMutate(t *testing.T) {
 	rows := []Candle{
-		{Date: dateAdd(3), Pair: "BTCIDR", Close: 103},
-		{Date: dateAdd(1), Pair: "BTCIDR", Close: 101},
-		{Date: dateAdd(2), Pair: "BTCIDR", Close: 102},
+		{Date: day(3), Pair: "BTCIDR", Open: 103, High: 103, Low: 103, Close: 103, Volume: 1},
+		{Date: day(1), Pair: "BTCIDR", Open: 101, High: 101, Low: 101, Close: 101, Volume: 1},
+		{Date: day(2), Pair: "BTCIDR", Open: 102, High: 102, Low: 102, Close: 102, Volume: 1},
 	}
 	before := append([]Candle(nil), rows...)
 
-	trend := ComputeTrend(rows)
-	if trend.Error != "" {
-		t.Fatalf("Error: %s", trend.Error)
+	got, err := SMATrend(rows)
+	if err != nil {
+		t.Fatalf("SMATrend: %v", err)
 	}
-	if trend.AsOf != dateAdd(3) || trend.Close != 103 {
-		t.Errorf("metadata = (%s, %v), mau (%s, 103)", trend.AsOf, trend.Close, dateAdd(3))
+	if got.AsOf != day(3) || got.Close != 103 {
+		t.Errorf("metadata = (%s, %v), mau (%s, 103)", got.AsOf, got.Close, day(3))
 	}
 	for i := range rows {
 		if rows[i] != before[i] {
@@ -82,14 +65,12 @@ func TestComputeTrendSortsAndDoesNotMutate(t *testing.T) {
 	}
 }
 
-func TestComputeTrendNotEnoughData(t *testing.T) {
-	rows := []Candle{{Date: dateAdd(1), Close: 100}}
-	if res := ComputeTrend(rows); res.Error == "" {
-		t.Error("harusnya error kalau data < 2")
+func TestSMATrendNotEnoughData(t *testing.T) {
+	if _, err := SMATrend(nil); !errors.Is(err, ErrNoData) {
+		t.Errorf("nil: err = %v, mau ErrNoData", err)
 	}
-}
-
-// helper: generate tanggal "YYYY-MM-DD" dari index hari
-func dateAdd(day int) string {
-	return time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, day-1).Format("2006-01-02")
+	one := []Candle{{Date: day(1), Open: 100, High: 100, Low: 100, Close: 100}}
+	if _, err := SMATrend(one); !errors.Is(err, ErrNotEnoughData) {
+		t.Errorf("satu baris: err = %v, mau ErrNotEnoughData", err)
+	}
 }

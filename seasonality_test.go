@@ -1,36 +1,43 @@
 package chronoscalc
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
 
-func TestComputeSeasonalityFullYears(t *testing.T) {
+func TestSeasonalityFullYears(t *testing.T) {
 	rows := makeDailyCandles(
 		time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(2022, 12, 31, 0, 0, 0, 0, time.UTC),
 		seasonalityPrice,
 	)
 
-	res := ComputeSeasonality(rows)
-	if res.Error != "" {
-		t.Fatalf("Error: %s", res.Error)
+	res, err := Seasonality(rows)
+	if err != nil {
+		t.Fatalf("Seasonality: %v", err)
 	}
 	if res.MonthsTotal != 35 {
 		t.Errorf("MonthsTotal = %d, mau 35", res.MonthsTotal)
 	}
-	if res.YearsSpan != "2020-01 s/d 2022-12" {
-		t.Errorf("YearsSpan = %q", res.YearsSpan)
+	if res.FromMonth != "2020-01" {
+		t.Errorf("FromMonth = %q, mau 2020-01", res.FromMonth)
+	}
+	if res.ToMonth != "2022-12" {
+		t.Errorf("ToMonth = %q, mau 2022-12", res.ToMonth)
 	}
 	if len(res.Matrix) != 12 {
 		t.Fatalf("Matrix = %d baris, mau 12", len(res.Matrix))
 	}
 
 	totalN := 0
-	for _, row := range res.Matrix {
+	for i, row := range res.Matrix {
 		totalN += row.N
+		if row.Month != i+1 {
+			t.Errorf("Matrix[%d].Month = %d", i, row.Month)
+		}
 		if row.N > 0 && (row.Mean == nil || row.Median == nil || row.Winrate == nil) {
-			t.Errorf("%s: Mean/Median/Winrate harus terisi", row.Bulan)
+			t.Errorf("%s: Mean/Median/Winrate harus terisi", row.Name)
 		}
 	}
 	if totalN != res.MonthsTotal {
@@ -38,22 +45,22 @@ func TestComputeSeasonalityFullYears(t *testing.T) {
 	}
 }
 
-func TestComputeSeasonalityDropsPartialLastMonth(t *testing.T) {
+func TestSeasonalityDropsPartialLastMonth(t *testing.T) {
 	rows := makeDailyCandles(
 		time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(2024, 3, 15, 0, 0, 0, 0, time.UTC),
 		seasonalityPrice,
 	)
 
-	res := ComputeSeasonality(rows)
-	if res.Error != "" {
-		t.Fatalf("Error: %s", res.Error)
+	res, err := Seasonality(rows)
+	if err != nil {
+		t.Fatalf("Seasonality: %v", err)
 	}
 	if res.MonthsTotal != 49 {
 		t.Errorf("MonthsTotal = %d, mau 49", res.MonthsTotal)
 	}
-	if res.YearsSpan != "2020-01 s/d 2024-02" {
-		t.Errorf("YearsSpan = %q, mau 2020-01 s/d 2024-02", res.YearsSpan)
+	if res.ToMonth != "2024-02" {
+		t.Errorf("ToMonth = %q, mau 2024-02", res.ToMonth)
 	}
 	// Maret 2020-2023 tetap dihitung; Maret 2024 yang partial dibuang.
 	if res.Matrix[2].N != 4 {
@@ -61,47 +68,50 @@ func TestComputeSeasonalityDropsPartialLastMonth(t *testing.T) {
 	}
 }
 
-func TestComputeSeasonalityKeepsMonthWithMonthEnd(t *testing.T) {
+func TestSeasonalityKeepsMonthWithMonthEnd(t *testing.T) {
 	rows := makeDailyCandles(
 		time.Date(2020, 1, 15, 0, 0, 0, 0, time.UTC),
 		time.Date(2024, 2, 29, 0, 0, 0, 0, time.UTC),
 		seasonalityPrice,
 	)
 
-	res := ComputeSeasonality(rows)
-	if res.Error != "" {
-		t.Fatalf("Error: %s", res.Error)
+	res, err := Seasonality(rows)
+	if err != nil {
+		t.Fatalf("Seasonality: %v", err)
 	}
 	if res.MonthsTotal != 49 {
 		t.Errorf("MonthsTotal = %d, mau 49", res.MonthsTotal)
 	}
-	if res.YearsSpan != "2020-01 s/d 2024-02" {
-		t.Errorf("YearsSpan = %q, mau 2020-01 s/d 2024-02", res.YearsSpan)
+	if res.ToMonth != "2024-02" {
+		t.Errorf("ToMonth = %q, mau 2024-02", res.ToMonth)
 	}
 }
 
-func TestComputeSeasonalityNotEnoughRows(t *testing.T) {
+func TestSeasonalityNotEnoughRows(t *testing.T) {
 	rows := makeDailyCandles(
 		time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(2023, 12, 30, 0, 0, 0, 0, time.UTC),
 		seasonalityPrice,
 	)
-	if res := ComputeSeasonality(rows); res.Error == "" {
-		t.Error("harusnya error kalau data < 365 baris")
+	if _, err := Seasonality(rows); !errors.Is(err, ErrNotEnoughData) {
+		t.Errorf("err = %v, mau ErrNotEnoughData", err)
 	}
 }
 
-func TestComputeSeasonalityNotEnoughMonths(t *testing.T) {
+func TestSeasonalityNotEnoughMonths(t *testing.T) {
 	rows := make([]Candle, 365)
 	for i := range rows {
-		rows[i] = Candle{Date: "2024-01-31", Close: 100}
+		rows[i] = Candle{
+			Date: "2024-01-31",
+			Open: 100, High: 100, Low: 100, Close: 100, Volume: 1,
+		}
 	}
-	if res := ComputeSeasonality(rows); res.Error == "" {
-		t.Error("harusnya error kalau cuma ada 1 bulan")
+	if _, err := Seasonality(rows); !errors.Is(err, ErrNotEnoughData) {
+		t.Errorf("err = %v, mau ErrNotEnoughData", err)
 	}
 }
 
-func TestComputeSeasonalityDoesNotMutateInput(t *testing.T) {
+func TestSeasonalityDoesNotMutateInput(t *testing.T) {
 	rows := makeDailyCandles(
 		time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(2022, 12, 31, 0, 0, 0, 0, time.UTC),
@@ -112,9 +122,8 @@ func TestComputeSeasonalityDoesNotMutateInput(t *testing.T) {
 	}
 	before := append([]Candle(nil), rows...)
 
-	res := ComputeSeasonality(rows)
-	if res.Error != "" {
-		t.Fatalf("Error: %s", res.Error)
+	if _, err := Seasonality(rows); err != nil {
+		t.Fatalf("Seasonality: %v", err)
 	}
 	for i := range rows {
 		if rows[i] != before[i] {
@@ -128,11 +137,11 @@ func makeDailyCandles(start, end time.Time, price func(time.Time) float64) []Can
 	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
 		p := price(d)
 		rows = append(rows, Candle{
-			Date:   d.Format("2006-01-02"),
+			Date:   d.Format(DateLayout),
 			Pair:   "BTCIDR",
 			Open:   p,
-			High:   p + 1,
-			Low:    p - 1,
+			High:   p,
+			Low:    p,
 			Close:  p,
 			Volume: 1,
 		})

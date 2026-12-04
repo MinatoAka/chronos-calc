@@ -1,90 +1,86 @@
 package chronoscalc
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"time"
 )
 
-// getMonday — kembalikan tanggal Senin dari minggu tanggal t.
-func getMonday(t time.Time) time.Time {
-	day := int(t.Weekday())
-	diff := 0
-	if day == 0 {
-		diff = -6
-	} else {
-		diff = 1 - day
+// AggregateWeekly menggabungkan candle harian menjadi candle mingguan.
+// Input disortir dan divalidasi dulu, jadi tidak perlu sudah terurut.
+// Tanggal candle mingguan adalah hari Senin pada minggu tersebut.
+func AggregateWeekly(rows []Candle) ([]Candle, error) {
+	norm, err := normalize(rows)
+	if err != nil {
+		return nil, err
 	}
-	return t.AddDate(0, 0, diff)
+	return aggregateWeekly(norm), nil
 }
 
-// AggregateToWeekly — gabungkan candle harian menjadi candle mingguan.
-// Asumsi: rows sudah ter-sort secara kronologis (ASC).
-func AggregateToWeekly(rows []Candle) []Candle {
-	var weekly []Candle
-	var current *Candle
-	var currentMonday time.Time
-
+func aggregateWeekly(rows []Candle) []Candle {
+	weekly := make([]Candle, 0, len(rows)/7+1)
 	for _, r := range rows {
-		t, err := time.Parse("2006-01-02", r.Date)
-		if err != nil {
+		monday := weekStart(r.Date)
+		if len(weekly) == 0 || weekly[len(weekly)-1].Date != monday {
+			c := r
+			c.Date = monday
+			weekly = append(weekly, c)
 			continue
 		}
-		monday := getMonday(t)
 
-		if current == nil || !monday.Equal(currentMonday) {
-			if current != nil {
-				weekly = append(weekly, *current)
-			}
-			c := r
-			current = &c
-			currentMonday = monday
-		} else {
-			if r.High > current.High {
-				current.High = r.High
-			}
-			if r.Low < current.Low {
-				current.Low = r.Low
-			}
-			current.Close = r.Close
-			current.Volume += r.Volume
+		w := &weekly[len(weekly)-1]
+		if r.High > w.High {
+			w.High = r.High
 		}
-	}
-	if current != nil {
-		weekly = append(weekly, *current)
+		if r.Low < w.Low {
+			w.Low = r.Low
+		}
+		w.Close = r.Close
+		w.Volume += r.Volume
 	}
 	return weekly
 }
 
-// ComputeSupportResistance — cari level S&R dari swing high/low mingguan.
-// tolerancePct harus > 0 dan finite.
-func ComputeSupportResistance(rows []Candle, tolerancePct float64) SRResult {
-	if math.IsNaN(tolerancePct) || math.IsInf(tolerancePct, 0) || tolerancePct <= 0 {
-		return SRResult{Error: "tolerancePct harus > 0 dan finite"}
+// weekStart mengembalikan tanggal Senin pada minggu tanggal date (UTC).
+func weekStart(date string) string {
+	t, err := time.Parse(DateLayout, date)
+	if err != nil {
+		return date
 	}
-	if len(rows) == 0 {
-		return SRResult{Error: "Data harian kosong"}
-	}
+	offset := (int(t.Weekday()) + 6) % 7 // Senin=0 ... Minggu=6
+	return t.AddDate(0, 0, -offset).Format(DateLayout)
+}
 
-	// Clone & sort agar AggregateToWeekly menerima data yang terurut
-	sortedRows := make([]Candle, len(rows))
-	copy(sortedRows, rows)
-	sort.Slice(sortedRows, func(i, j int) bool {
-		return sortedRows[i].Date < sortedRows[j].Date
-	})
-
-	weekly := AggregateToWeekly(sortedRows)
-	if len(weekly) < 10 {
-		return SRResult{Error: "Data mingguan tidak cukup"}
+// SupportResistance mencari level support/resistance dari swing high/low
+// mingguan.
+func SupportResistance(rows []Candle, opts SROptions) (SRResult, error) {
+	if math.IsNaN(opts.TolerancePct) || math.IsInf(opts.TolerancePct, 0) || opts.TolerancePct <= 0 {
+		return SRResult{}, fmt.Errorf("%w: TolerancePct harus > 0 dan finite", ErrInvalidOption)
 	}
 
-	currentPrice := sortedRows[len(sortedRows)-1].Close
-	windowSize := 2
+	opts = opts.withDefaults()
+	if opts.Window < 1 || opts.MaxLevels < 1 || opts.MinWeeks < 1 {
+		return SRResult{}, fmt.Errorf("%w: Window, MaxLevels, dan MinWeeks harus > 0", ErrInvalidOption)
+	}
+
+	norm, err := normalize(rows)
+	if err != nil {
+		return SRResult{}, err
+	}
+
+	weekly := aggregateWeekly(norm)
+	if len(weekly) < opts.MinWeeks {
+		return SRResult{}, fmt.Errorf("%w: butuh minimal %d minggu, tersedia %d", ErrNotEnoughData, opts.MinWeeks, len(weekly))
+	}
+
+	currentPrice := norm[len(norm)-1].Close
+	window := opts.Window
 	var swingHighs, swingLows []float64
 
-	for i := windowSize; i < len(weekly)-windowSize; i++ {
+	for i := window; i < len(weekly)-window; i++ {
 		isHigh, isLow := true, true
-		for j := 1; j <= windowSize; j++ {
+		for j := 1; j <= window; j++ {
 			if weekly[i].High <= weekly[i-j].High || weekly[i].High <= weekly[i+j].High {
 				isHigh = false
 			}
@@ -100,70 +96,68 @@ func ComputeSupportResistance(rows []Candle, tolerancePct float64) SRResult {
 		}
 	}
 
-	// Clustering dengan toleransi dinamis
 	cluster := func(prices []float64) []SRLevel {
 		if len(prices) == 0 {
 			return nil
 		}
 
 		sort.Float64s(prices)
-		var res []SRLevel
+		levels := make([]SRLevel, 0, len(prices))
+		tolerance := 1.0 + opts.TolerancePct
+
 		var currentMin, currentMax float64
 		var currentCount int
-
-		clusterTolerance := 1.0 + tolerancePct
-
 		for i, p := range prices {
-			if i == 0 {
+			switch {
+			case i == 0:
 				currentMin, currentMax, currentCount = p, p, 1
-			} else if p <= currentMin*clusterTolerance {
-				// FIX: Pastikan currentMax adalah nilai tertinggi dalam cluster, bukan elemen terakhir
+			case p <= currentMin*tolerance:
 				if p > currentMax {
 					currentMax = p
 				}
 				currentCount++
-			} else {
-				res = append(res, SRLevel{Price: (currentMin + currentMax) / 2, Count: currentCount})
+			default:
+				levels = append(levels, SRLevel{Price: (currentMin + currentMax) / 2, Count: currentCount})
 				currentMin, currentMax, currentCount = p, p, 1
 			}
 		}
 		if currentCount > 0 {
-			res = append(res, SRLevel{Price: (currentMin + currentMax) / 2, Count: currentCount})
+			levels = append(levels, SRLevel{Price: (currentMin + currentMax) / 2, Count: currentCount})
 		}
-		return res
+		return levels
 	}
 
-	cH, cL := cluster(swingHighs), cluster(swingLows)
-	tolerance := currentPrice * tolerancePct
-
+	tolerance := currentPrice * opts.TolerancePct
 	resistances := make([]SRLevel, 0)
 	supports := make([]SRLevel, 0)
-	for _, r := range cH {
-		if r.Price > (currentPrice + tolerance) {
+
+	for _, r := range cluster(swingHighs) {
+		if r.Price > currentPrice+tolerance {
 			resistances = append(resistances, r)
 		}
 	}
-	for _, s := range cL {
-		if s.Price < (currentPrice - tolerance) {
+	for _, s := range cluster(swingLows) {
+		if s.Price < currentPrice-tolerance {
 			supports = append(supports, s)
 		}
 	}
 
-	// Sortir: Resistance ascending (terdekat di atas), Support descending (terdekat di bawah)
+	// Resistance ascending (terdekat di atas lebih dulu),
+	// support descending (terdekat di bawah lebih dulu).
 	sort.Slice(resistances, func(i, j int) bool { return resistances[i].Price < resistances[j].Price })
 	sort.Slice(supports, func(i, j int) bool { return supports[i].Price > supports[j].Price })
 
-	// Batasi maksimal 2 level teratas
-	if len(resistances) > 2 {
-		resistances = resistances[:2]
+	if len(resistances) > opts.MaxLevels {
+		resistances = resistances[:opts.MaxLevels]
 	}
-	if len(supports) > 2 {
-		supports = supports[:2]
+	if len(supports) > opts.MaxLevels {
+		supports = supports[:opts.MaxLevels]
 	}
 
 	return SRResult{
 		CurrentPrice: currentPrice,
 		Resistances:  resistances,
 		Supports:     supports,
-	}
+		WeeksCount:   len(weekly),
+	}, nil
 }

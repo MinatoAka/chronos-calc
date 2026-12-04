@@ -2,19 +2,23 @@ package chronoscalc
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestAggregateToWeekly(t *testing.T) {
+func TestAggregateWeekly(t *testing.T) {
 	rows := []Candle{
 		{Date: "2024-01-01", Open: 100, High: 110, Low: 95, Close: 105, Volume: 10},
 		{Date: "2024-01-02", Open: 105, High: 120, Low: 100, Close: 115, Volume: 20},
 		{Date: "2024-01-08", Open: 115, High: 125, Low: 110, Close: 120, Volume: 15},
 	}
-	weekly := AggregateToWeekly(rows)
+	weekly, err := AggregateWeekly(rows)
+	if err != nil {
+		t.Fatalf("AggregateWeekly: %v", err)
+	}
 	if len(weekly) != 2 {
 		t.Fatalf("harusnya 2 minggu, dapat %d", len(weekly))
 	}
@@ -29,16 +33,16 @@ func TestAggregateToWeekly(t *testing.T) {
 	}
 }
 
-func TestAggregateToWeeklyOpenClose(t *testing.T) {
+func TestAggregateWeeklyOpenCloseAndDate(t *testing.T) {
 	rows := []Candle{
 		{Date: "2024-01-01", Pair: "BTCIDR", Open: 100, High: 110, Low: 95, Close: 105, Volume: 10},
 		{Date: "2024-01-02", Pair: "BTCIDR", Open: 105, High: 120, Low: 100, Close: 115, Volume: 20},
 		{Date: "2024-01-08", Pair: "BTCIDR", Open: 115, High: 125, Low: 110, Close: 120, Volume: 15},
 	}
 
-	weekly := AggregateToWeekly(rows)
-	if len(weekly) != 2 {
-		t.Fatalf("harusnya 2 minggu, dapat %d", len(weekly))
+	weekly, err := AggregateWeekly(rows)
+	if err != nil {
+		t.Fatalf("AggregateWeekly: %v", err)
 	}
 	if weekly[0].Date != "2024-01-01" || weekly[0].Open != 100 || weekly[0].Close != 115 {
 		t.Errorf("minggu 1 = %+v", weekly[0])
@@ -51,40 +55,86 @@ func TestAggregateToWeeklyOpenClose(t *testing.T) {
 	}
 }
 
-func TestComputeSRNotEnoughData(t *testing.T) {
-	rows := []Candle{{Date: "2024-01-01", Close: 100}}
-	result := ComputeSupportResistance(rows, 0.005)
-	if result.Error == "" {
-		t.Error("harusnya error kalau data kurang")
+func TestAggregateWeeklySortsInput(t *testing.T) {
+	rows := []Candle{
+		{Date: "2024-01-08", Open: 115, High: 125, Low: 110, Close: 120, Volume: 15},
+		{Date: "2024-01-02", Open: 105, High: 120, Low: 100, Close: 115, Volume: 20},
+		{Date: "2024-01-01", Open: 100, High: 110, Low: 95, Close: 105, Volume: 10},
+	}
+	weekly, err := AggregateWeekly(rows)
+	if err != nil {
+		t.Fatalf("AggregateWeekly: %v", err)
+	}
+	if len(weekly) != 2 {
+		t.Fatalf("harusnya 2 minggu, dapat %d", len(weekly))
+	}
+	if weekly[0].High != 120 || weekly[1].High != 125 {
+		t.Errorf("urutan minggu salah: %+v", weekly)
 	}
 }
 
-func TestComputeSupportResistanceInvalidTolerance(t *testing.T) {
+func TestAggregateWeeklyUsesMonday(t *testing.T) {
+	rows := []Candle{
+		{Date: "2024-01-03", Open: 100, High: 100, Low: 100, Close: 100},
+		{Date: "2024-01-04", Open: 100, High: 100, Low: 100, Close: 100},
+	}
+	weekly, err := AggregateWeekly(rows)
+	if err != nil {
+		t.Fatalf("AggregateWeekly: %v", err)
+	}
+	if weekly[0].Date != "2024-01-01" {
+		t.Errorf("Date = %s, mau Senin 2024-01-01", weekly[0].Date)
+	}
+}
+
+func TestSupportResistanceNotEnoughData(t *testing.T) {
+	rows := []Candle{{Date: "2024-01-01", Open: 100, High: 100, Low: 100, Close: 100}}
+	if _, err := SupportResistance(rows, SROptions{TolerancePct: 0.005}); !errors.Is(err, ErrNotEnoughData) {
+		t.Errorf("err = %v, mau ErrNotEnoughData", err)
+	}
+}
+
+func TestSupportResistanceInvalidTolerance(t *testing.T) {
 	rows := makeWeeklyCandles(20, swingPattern)
 	for _, tolerance := range []float64{0, -0.01, math.NaN(), math.Inf(1), math.Inf(-1)} {
-		res := ComputeSupportResistance(rows, tolerance)
-		if res.Error == "" {
-			t.Errorf("tolerance %v: harusnya error", tolerance)
+		if _, err := SupportResistance(rows, SROptions{TolerancePct: tolerance}); !errors.Is(err, ErrInvalidOption) {
+			t.Errorf("tolerance %v: err = %v, mau ErrInvalidOption", tolerance, err)
 		}
 	}
 }
 
-func TestComputeSupportResistanceNotEnoughWeeks(t *testing.T) {
-	rows := makeWeeklyCandles(9, swingPattern)
-	if res := ComputeSupportResistance(rows, 0.01); res.Error == "" {
-		t.Error("harusnya error kalau data mingguan < 10")
+func TestSupportResistanceInvalidOptions(t *testing.T) {
+	rows := makeWeeklyCandles(20, swingPattern)
+	for _, opts := range []SROptions{
+		{TolerancePct: 0.01, Window: -1},
+		{TolerancePct: 0.01, MaxLevels: -1},
+		{TolerancePct: 0.01, MinWeeks: -1},
+	} {
+		if _, err := SupportResistance(rows, opts); !errors.Is(err, ErrInvalidOption) {
+			t.Errorf("opts %+v: err = %v, mau ErrInvalidOption", opts, err)
+		}
 	}
 }
 
-func TestComputeSupportResistanceLevels(t *testing.T) {
+func TestSupportResistanceNotEnoughWeeks(t *testing.T) {
+	rows := makeWeeklyCandles(9, swingPattern)
+	if _, err := SupportResistance(rows, SROptions{TolerancePct: 0.01}); !errors.Is(err, ErrNotEnoughData) {
+		t.Errorf("err = %v, mau ErrNotEnoughData", err)
+	}
+}
+
+func TestSupportResistanceLevels(t *testing.T) {
 	rows := makeWeeklyCandles(20, swingPattern)
 
-	res := ComputeSupportResistance(rows, 0.01)
-	if res.Error != "" {
-		t.Fatalf("Error: %s", res.Error)
+	res, err := SupportResistance(rows, SROptions{TolerancePct: 0.01})
+	if err != nil {
+		t.Fatalf("SupportResistance: %v", err)
 	}
 	if res.CurrentPrice != 100 {
 		t.Errorf("CurrentPrice = %v, mau 100", res.CurrentPrice)
+	}
+	if res.WeeksCount != 20 {
+		t.Errorf("WeeksCount = %d, mau 20", res.WeeksCount)
 	}
 	if len(res.Resistances) != 1 {
 		t.Fatalf("Resistances = %d level, mau 1", len(res.Resistances))
@@ -100,14 +150,34 @@ func TestComputeSupportResistanceLevels(t *testing.T) {
 	}
 }
 
-func TestComputeSupportResistanceEmptyLevelsJSON(t *testing.T) {
+func TestSupportResistanceOptions(t *testing.T) {
+	rows := makeWeeklyCandles(20, multiLevelPattern)
+
+	res, err := SupportResistance(rows, SROptions{TolerancePct: 0.01, MaxLevels: 1})
+	if err != nil {
+		t.Fatalf("SupportResistance: %v", err)
+	}
+	if len(res.Resistances) != 1 || res.Resistances[0].Price != 120 {
+		t.Errorf("Resistances = %+v, mau 1 level 120", res.Resistances)
+	}
+	if len(res.Supports) != 1 || res.Supports[0].Price != 80 {
+		t.Errorf("Supports = %+v, mau 1 level 80", res.Supports)
+	}
+
+	// Window lebih kecil dan MinWeeks lebih longgar harus tetap jalan.
+	if _, err := SupportResistance(rows, SROptions{TolerancePct: 0.01, Window: 1, MinWeeks: 5}); err != nil {
+		t.Errorf("opsi custom: %v", err)
+	}
+}
+
+func TestSupportResistanceEmptyLevelsJSON(t *testing.T) {
 	rows := makeWeeklyCandles(20, func(int) (float64, float64, float64, float64) {
 		return 100, 100, 100, 100
 	})
 
-	res := ComputeSupportResistance(rows, 0.01)
-	if res.Error != "" {
-		t.Fatalf("Error: %s", res.Error)
+	res, err := SupportResistance(rows, SROptions{TolerancePct: 0.01})
+	if err != nil {
+		t.Fatalf("SupportResistance: %v", err)
 	}
 	if res.Resistances == nil || res.Supports == nil {
 		t.Fatal("Resistances/Supports harus slice kosong, bukan nil")
@@ -126,7 +196,24 @@ func TestComputeSupportResistanceEmptyLevelsJSON(t *testing.T) {
 	}
 }
 
-// makeWeeklyCandles — bikin data harian dari pola per minggu.
+func TestSupportResistanceDoesNotMutateInput(t *testing.T) {
+	rows := makeWeeklyCandles(20, swingPattern)
+	for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+		rows[i], rows[j] = rows[j], rows[i]
+	}
+	before := append([]Candle(nil), rows...)
+
+	if _, err := SupportResistance(rows, SROptions{TolerancePct: 0.01}); err != nil {
+		t.Fatalf("SupportResistance: %v", err)
+	}
+	for i := range rows {
+		if rows[i] != before[i] {
+			t.Fatalf("input berubah di index %d", i)
+		}
+	}
+}
+
+// makeWeeklyCandles membuat data harian dari pola per minggu.
 func makeWeeklyCandles(weeks int, weekFn func(week int) (open, high, low, close float64)) []Candle {
 	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC) // Senin
 	rows := make([]Candle, 0, weeks*7)
@@ -134,7 +221,7 @@ func makeWeeklyCandles(weeks int, weekFn func(week int) (open, high, low, close 
 		o, h, l, c := weekFn(w)
 		for d := 0; d < 7; d++ {
 			rows = append(rows, Candle{
-				Date:   start.AddDate(0, 0, w*7+d).Format("2006-01-02"),
+				Date:   start.AddDate(0, 0, w*7+d).Format(DateLayout),
 				Pair:   "BTCIDR",
 				Open:   o,
 				High:   h,
@@ -147,13 +234,29 @@ func makeWeeklyCandles(weeks int, weekFn func(week int) (open, high, low, close 
 	return rows
 }
 
-// swingPattern — minggu 2/7/12 adalah peak, minggu 4/9/14 adalah trough.
+// swingPattern: minggu 2/7/12 adalah peak, minggu 4/9/14 adalah trough.
 func swingPattern(week int) (open, high, low, close float64) {
 	switch week {
 	case 2, 7, 12:
 		return 115, 120, 110, 115
 	case 4, 9, 14:
 		return 85, 90, 80, 85
+	default:
+		return 100, 105, 95, 100
+	}
+}
+
+// multiLevelPattern menghasilkan dua level resistance dan dua level support.
+func multiLevelPattern(week int) (open, high, low, close float64) {
+	switch week {
+	case 2, 12:
+		return 115, 120, 110, 115
+	case 7, 17:
+		return 135, 140, 130, 135
+	case 4, 14:
+		return 85, 90, 80, 85
+	case 9:
+		return 65, 70, 60, 65
 	default:
 		return 100, 105, 95, 100
 	}

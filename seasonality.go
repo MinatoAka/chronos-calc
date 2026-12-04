@@ -1,136 +1,131 @@
 package chronoscalc
 
 import (
+	"fmt"
 	"sort"
 	"time"
 )
 
-// ComputeSeasonality — hitung return bulanan per bulan (Mean, Median, Winrate, N).
-// Bulan pertama/terakhir yang datanya belum sampai akhir bulan tidak dihitung.
-func ComputeSeasonality(rows []Candle) SeasonalityResult {
-	if len(rows) < 365 {
-		return SeasonalityResult{Error: "Data tidak cukup (min 365 baris)"}
+var monthNames = [...]string{
+	"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+	"Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+}
+
+// Seasonality menghitung statistik return bulanan per bulan kalender.
+//
+// Bulan pertama/terakhir yang datanya belum sampai akhir bulan dibuang, karena
+// close terakhirnya bukan close akhir bulan.
+func Seasonality(rows []Candle) (SeasonalityResult, error) {
+	norm, err := normalize(rows)
+	if err != nil {
+		return SeasonalityResult{}, err
+	}
+	if len(norm) < MinCandlesSeasonality {
+		return SeasonalityResult{}, fmt.Errorf("%w: butuh minimal %d baris, tersedia %d", ErrNotEnoughData, MinCandlesSeasonality, len(norm))
 	}
 
-	// Clone & sort untuk konsistensi dan mencegah side-effect
-	sortedRows := make([]Candle, len(rows))
-	copy(sortedRows, rows)
-	sort.Slice(sortedRows, func(i, j int) bool {
-		return sortedRows[i].Date < sortedRows[j].Date
-	})
-
-	// Ambil close terakhir per bulan (YYYY-MM) menggunakan time.Parse agar aman.
-	// monthLastDate dipakai untuk memastikan bulan tersebut sudah lengkap.
-	monthClose := make(map[string]float64)
-	monthLastDate := make(map[string]time.Time)
-	for _, r := range sortedRows {
-		t, err := time.Parse("2006-01-02", r.Date)
+	closeByMonth := make(map[string]float64)
+	monthByKey := make(map[string]time.Month)
+	lastByMonth := make(map[string]string)
+	for _, c := range norm {
+		t, err := time.Parse(DateLayout, c.Date)
 		if err != nil {
-			continue // Skip baris dengan format tanggal tidak valid
+			return SeasonalityResult{}, fmt.Errorf("%w: %v", ErrInvalidCandle, err)
 		}
-		ym := t.Format("2006-01")
-		monthClose[ym] = r.Close
-		monthLastDate[ym] = t
+		key := t.Format("2006-01")
+		closeByMonth[key] = c.Close
+		monthByKey[key] = t.Month()
+		lastByMonth[key] = c.Date
 	}
 
-	if len(monthClose) == 0 {
-		return SeasonalityResult{Error: "Data tanggal valid tidak cukup"}
+	keys := make([]string, 0, len(closeByMonth))
+	for key := range closeByMonth {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys) // format "2006-01" terurut sama dengan kronologis
+
+	if !isMonthEnd(lastByMonth[keys[0]]) {
+		keys = keys[1:]
+	}
+	if len(keys) > 0 && !isMonthEnd(lastByMonth[keys[len(keys)-1]]) {
+		keys = keys[:len(keys)-1]
+	}
+	if len(keys) < 2 {
+		return SeasonalityResult{}, fmt.Errorf("%w: butuh minimal 2 bulan penuh", ErrNotEnoughData)
 	}
 
-	var sortedYM []string
-	for ym := range monthClose {
-		sortedYM = append(sortedYM, ym)
+	type monthlyReturn struct {
+		month time.Month
+		ret   float64
 	}
-	sort.Strings(sortedYM)
-
-	// Return bulanan hanya akurat kalau close yang dipakai adalah close akhir bulan.
-	// Jadi buang bulan pertama/terakhir yang datanya belum sampai akhir bulan.
-	if !isMonthEnd(monthLastDate[sortedYM[0]]) {
-		sortedYM = sortedYM[1:]
-	}
-	if len(sortedYM) > 0 && !isMonthEnd(monthLastDate[sortedYM[len(sortedYM)-1]]) {
-		sortedYM = sortedYM[:len(sortedYM)-1]
-	}
-	if len(sortedYM) < 2 {
-		return SeasonalityResult{Error: "Data bulanan tidak cukup"}
-	}
-
-	// Hitung return bulanan
-	var monthlyReturns []struct {
-		ym  string
-		ret float64
-	}
-	for i := 1; i < len(sortedYM); i++ {
-		prev, cur := monthClose[sortedYM[i-1]], monthClose[sortedYM[i]]
-		if prev > 0 {
-			monthlyReturns = append(monthlyReturns, struct {
-				ym  string
-				ret float64
-			}{sortedYM[i], (cur - prev) / prev})
-		}
-	}
-
-	// Kelompokkan return per bulan (1-12)
-	byMonth := make(map[int][]float64)
-	for _, m := range monthlyReturns {
-		t, err := time.Parse("2006-01", m.ym)
-		if err != nil {
-			continue
-		}
-		mIdx := int(t.Month())
-		byMonth[mIdx] = append(byMonth[mIdx], m.ret)
-	}
-
-	monthNames := []string{"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Des"}
-	var matrix []SeasonalityRow
-
-	for m := 1; m <= 12; m++ {
-		arr := byMonth[m]
-		if len(arr) == 0 {
-			matrix = append(matrix, SeasonalityRow{Bulan: monthNames[m-1], N: 0})
-			continue
-		}
-
-		sort.Float64s(arr)
-		var sum float64
-		for _, v := range arr {
-			sum += v
-		}
-		mean := sum / float64(len(arr))
-
-		var median float64
-		if len(arr)%2 == 1 {
-			median = arr[(len(arr)-1)/2]
-		} else {
-			median = (arr[len(arr)/2-1] + arr[len(arr)/2]) / 2
-		}
-
-		win := 0
-		for _, v := range arr {
-			if v > 0 {
-				win++
-			}
-		}
-		winrate := float64(win) / float64(len(arr))
-
-		matrix = append(matrix, SeasonalityRow{
-			Bulan: monthNames[m-1], Mean: &mean, Median: &median, Winrate: &winrate, N: len(arr),
+	returns := make([]monthlyReturn, 0, len(keys)-1)
+	for i := 1; i < len(keys); i++ {
+		prev := closeByMonth[keys[i-1]]
+		cur := closeByMonth[keys[i]]
+		returns = append(returns, monthlyReturn{
+			month: monthByKey[keys[i]],
+			ret:   (cur - prev) / prev,
 		})
 	}
 
-	yearsSpan := ""
-	if len(sortedYM) > 0 {
-		yearsSpan = sortedYM[0] + " s/d " + sortedYM[len(sortedYM)-1]
+	byMonth := make(map[time.Month][]float64, 12)
+	for _, r := range returns {
+		byMonth[r.month] = append(byMonth[r.month], r.ret)
+	}
+
+	matrix := make([]SeasonalityRow, 0, 12)
+	for m := time.January; m <= time.December; m++ {
+		arr := byMonth[m]
+		row := SeasonalityRow{Month: int(m), Name: monthNames[int(m)-1]}
+		if len(arr) > 0 {
+			sort.Float64s(arr)
+			row.Mean = ptr(mean(arr))
+			row.Median = ptr(median(arr))
+			row.Winrate = ptr(winrate(arr))
+			row.N = len(arr)
+		}
+		matrix = append(matrix, row)
 	}
 
 	return SeasonalityResult{
 		Matrix:      matrix,
-		MonthsTotal: len(monthlyReturns),
-		YearsSpan:   yearsSpan,
-	}
+		MonthsTotal: len(returns),
+		FromMonth:   keys[0],
+		ToMonth:     keys[len(keys)-1],
+	}, nil
 }
 
-// isMonthEnd — true kalau t adalah hari terakhir pada bulannya.
-func isMonthEnd(t time.Time) bool {
+func mean(values []float64) float64 {
+	var sum float64
+	for _, v := range values {
+		sum += v
+	}
+	return sum / float64(len(values))
+}
+
+func median(values []float64) float64 {
+	n := len(values)
+	if n%2 == 1 {
+		return values[(n-1)/2]
+	}
+	return (values[n/2-1] + values[n/2]) / 2
+}
+
+func winrate(values []float64) float64 {
+	win := 0
+	for _, v := range values {
+		if v > 0 {
+			win++
+		}
+	}
+	return float64(win) / float64(len(values))
+}
+
+// isMonthEnd bernilai true kalau date adalah hari terakhir pada bulannya.
+func isMonthEnd(date string) bool {
+	t, err := time.Parse(DateLayout, date)
+	if err != nil {
+		return false
+	}
 	return t.AddDate(0, 0, 1).Month() != t.Month()
 }

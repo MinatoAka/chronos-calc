@@ -1,49 +1,38 @@
 package chronoscalc
 
-import "sort"
+import "fmt"
 
-// CalculateSMA — Simple Moving Average dari N data terakhir.
-// Return nil jika period <= 0 atau data kurang dari period.
-func CalculateSMA(closes []float64, period int) *float64 {
-	if period <= 0 || period > len(closes) {
-		return nil
+// SMATrend menghitung SMA 20/50/200 dari data candle.
+//
+// SMA yang datanya belum cukup dikembalikan sebagai nil, bukan error, supaya
+// caller bisa memakai hasil apa adanya.
+func SMATrend(rows []Candle) (SMATrendResult, error) {
+	norm, err := normalize(rows)
+	if err != nil {
+		return SMATrendResult{}, err
 	}
-	slice := closes[len(closes)-period:]
-	var sum float64
-	for _, v := range slice {
-		sum += v
-	}
-	res := sum / float64(period)
-	return &res
-}
-
-// ComputeTrend — hitung SMA 20/50/200 dari data candle.
-func ComputeTrend(rows []Candle) TrendResult {
-	if len(rows) < 2 {
-		return TrendResult{Error: "Data tidak cukup"}
+	if len(norm) < 2 {
+		return SMATrendResult{}, fmt.Errorf("%w: butuh minimal 2 candle", ErrNotEnoughData)
 	}
 
-	// FIX 1: Clone slice untuk mencegah side-effect (mengubah urutan data asli caller)
-	sortedRows := make([]Candle, len(rows))
-	copy(sortedRows, rows)
+	closes := closesOf(norm)
+	last := norm[len(norm)-1]
 
-	sort.Slice(sortedRows, func(i, j int) bool {
-		return sortedRows[i].Date < sortedRows[j].Date
-	})
-
-	closes := make([]float64, len(sortedRows))
-	for i, r := range sortedRows {
-		closes[i] = r.Close
-	}
-	last := sortedRows[len(sortedRows)-1]
-
-	return TrendResult{
+	return SMATrendResult{
 		Pair:      last.Pair,
 		AsOf:      last.Date,
 		Close:     last.Close,
-		SMA20:     CalculateSMA(closes, 20),
-		SMA50:     CalculateSMA(closes, 50),
-		SMA200:    CalculateSMA(closes, 200),
-		RowsCount: len(sortedRows),
+		SMA20:     smaPtr(closes, 20),
+		SMA50:     smaPtr(closes, 50),
+		SMA200:    smaPtr(closes, 200),
+		RowsCount: len(norm),
+	}, nil
+}
+
+func smaPtr(values []float64, period int) *float64 {
+	v, err := SMA(values, period)
+	if err != nil {
+		return nil
 	}
+	return ptr(v)
 }
