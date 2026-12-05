@@ -113,13 +113,24 @@ type SRResult struct {
 
 // SROptions mengatur perilaku SupportResistance.
 //
-// TolerancePct wajib diisi (> 0 dan finite). Field lain boleh nol dan akan
-// memakai nilai bawaan: Window 2, MaxLevels 2, MinWeeks 10.
+// TolerancePct wajib diisi (> 0 dan finite) dan menjadi fallback untuk
+// ClusterTolerancePct dan MinDistancePct kalau keduanya nol.
+//
+// ClusterTolerancePct adalah lebar maksimum (relatif terhadap harga terendah
+// di cluster) untuk menggabungkan swing high/low yang berdekatan menjadi satu
+// level. MinDistancePct adalah jarak minimum level dari harga terakhir supaya
+// dianggap support/resistance. Memisahkan keduanya membuat perubahan lebar
+// cluster tidak ikut mengubah level yang terlalu dekat dengan harga.
+//
+// Field lain boleh nol dan akan memakai nilai bawaan: Window 2, MaxLevels 2,
+// MinWeeks 10.
 type SROptions struct {
-	TolerancePct float64
-	Window       int
-	MaxLevels    int
-	MinWeeks     int
+	TolerancePct        float64
+	ClusterTolerancePct float64
+	MinDistancePct      float64
+	Window              int
+	MaxLevels           int
+	MinWeeks            int
 }
 
 const (
@@ -129,6 +140,12 @@ const (
 )
 
 func (o SROptions) withDefaults() SROptions {
+	if o.ClusterTolerancePct == 0 {
+		o.ClusterTolerancePct = o.TolerancePct
+	}
+	if o.MinDistancePct == 0 {
+		o.MinDistancePct = o.TolerancePct
+	}
 	if o.Window == 0 {
 		o.Window = defaultSRWindow
 	}

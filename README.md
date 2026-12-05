@@ -103,12 +103,20 @@ chronoscalc.CrossNone    // "NONE"
 
 ```go
 res, err := chronoscalc.SupportResistance(candles, chronoscalc.SROptions{
-    TolerancePct: 0.005, // wajib: 0.5%
-    Window:       2,     // opsional, default 2
-    MaxLevels:    2,     // opsional, default 2
-    MinWeeks:     10,    // opsional, default 10
+    TolerancePct:        0.005, // wajib; fallback untuk dua field di bawah
+    ClusterTolerancePct: 0.02,  // opsional, default = TolerancePct
+    MinDistancePct:      0.005, // opsional, default = TolerancePct
+    Window:              2,     // opsional, default 2
+    MaxLevels:           2,     // opsional, default 2
+    MinWeeks:            10,    // opsional, default 10
 })
 ```
+
+`ClusterTolerancePct` mengatur seberapa lebar swing high/low yang boleh
+digabung jadi satu level; `MinDistancePct` mengatur jarak minimum level dari
+harga terakhir. Keduanya dipisah supaya menaikkan lebar cluster tidak ikut
+menghilangkan level yang dekat dengan harga. Kalau tidak diisi, keduanya
+memakai `TolerancePct` sehingga perilaku lama tetap sama.
 
 `Resistances` selalu slice kosong (bukan `nil`) kalau tidak ada level, jadi
 aman di-marshal ke JSON sebagai `[]`.

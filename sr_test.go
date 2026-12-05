@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +171,108 @@ func TestSupportResistanceOptions(t *testing.T) {
 	}
 }
 
+// TestSupportResistanceClusterTolerance memastikan lebar cluster hanya
+// mengatur penggabungan swing, bukan jarak level dari harga.
+func TestSupportResistanceClusterTolerance(t *testing.T) {
+	rows := makeWeeklyCandles(20, splitLevelPattern)
+
+	// Default: cluster 1% -> 120 dan 122 belum tergabung (selisih 1,67%).
+	base, err := SupportResistance(rows, SROptions{TolerancePct: 0.01, MaxLevels: 10})
+	if err != nil {
+		t.Fatalf("SupportResistance: %v", err)
+	}
+	wantR := []SRLevel{{Price: 105, Count: 1}, {Price: 120, Count: 1}, {Price: 122, Count: 1}}
+	if !reflect.DeepEqual(base.Resistances, wantR) {
+		t.Errorf("Resistances = %+v, mau %+v", base.Resistances, wantR)
+	}
+	wantS := []SRLevel{{Price: 81, Count: 1}, {Price: 80, Count: 1}}
+	if !reflect.DeepEqual(base.Supports, wantS) {
+		t.Errorf("Supports = %+v, mau %+v", base.Supports, wantS)
+	}
+
+	// Cluster 2%: 120+122 -> 121 (2x), 80+81 -> 80,5 (2x).
+	merged, err := SupportResistance(rows, SROptions{
+		TolerancePct:        0.01,
+		ClusterTolerancePct: 0.02,
+		MaxLevels:           10,
+	})
+	if err != nil {
+		t.Fatalf("SupportResistance: %v", err)
+	}
+	wantR = []SRLevel{{Price: 105, Count: 1}, {Price: 121, Count: 2}}
+	if !reflect.DeepEqual(merged.Resistances, wantR) {
+		t.Errorf("Resistances = %+v, mau %+v", merged.Resistances, wantR)
+	}
+	wantS = []SRLevel{{Price: 80.5, Count: 2}}
+	if !reflect.DeepEqual(merged.Supports, wantS) {
+		t.Errorf("Supports = %+v, mau %+v", merged.Supports, wantS)
+	}
+}
+
+// TestSupportResistanceMinDistanceIndependent memastikan MinDistancePct bisa
+// dipakai tanpa mengubah ClusterTolerancePct.
+func TestSupportResistanceMinDistanceIndependent(t *testing.T) {
+	rows := makeWeeklyCandles(20, splitLevelPattern)
+
+	res, err := SupportResistance(rows, SROptions{
+		TolerancePct:        0.01,
+		ClusterTolerancePct: 0.02,
+		MinDistancePct:      0.10, // level <= 110 tidak dianggap resistance
+		MaxLevels:           10,
+	})
+	if err != nil {
+		t.Fatalf("SupportResistance: %v", err)
+	}
+	// 105 tersaring, tapi penggabungan 120+122 tetap 121 (2x).
+	wantR := []SRLevel{{Price: 121, Count: 2}}
+	if !reflect.DeepEqual(res.Resistances, wantR) {
+		t.Errorf("Resistances = %+v, mau %+v", res.Resistances, wantR)
+	}
+	wantS := []SRLevel{{Price: 80.5, Count: 2}}
+	if !reflect.DeepEqual(res.Supports, wantS) {
+		t.Errorf("Supports = %+v, mau %+v", res.Supports, wantS)
+	}
+}
+
+// TestSupportResistanceSplitDefaults memastikan field baru yang nol tetap
+// memakai TolerancePct, jadi output v2.0.1 tidak berubah.
+func TestSupportResistanceSplitDefaults(t *testing.T) {
+	rows := makeWeeklyCandles(20, splitLevelPattern)
+
+	legacy, err := SupportResistance(rows, SROptions{TolerancePct: 0.01, MaxLevels: 10})
+	if err != nil {
+		t.Fatalf("SupportResistance: %v", err)
+	}
+	explicit, err := SupportResistance(rows, SROptions{
+		TolerancePct:        0.01,
+		ClusterTolerancePct: 0.01,
+		MinDistancePct:      0.01,
+		MaxLevels:           10,
+	})
+	if err != nil {
+		t.Fatalf("SupportResistance: %v", err)
+	}
+	if !reflect.DeepEqual(legacy, explicit) {
+		t.Errorf("output beda:\nlegacy  =%+v\nexplicit=%+v", legacy, explicit)
+	}
+}
+
+func TestSupportResistanceInvalidSplitOptions(t *testing.T) {
+	rows := makeWeeklyCandles(20, swingPattern)
+	for _, opts := range []SROptions{
+		{TolerancePct: 0.01, ClusterTolerancePct: -0.01},
+		{TolerancePct: 0.01, ClusterTolerancePct: math.NaN()},
+		{TolerancePct: 0.01, ClusterTolerancePct: math.Inf(1)},
+		{TolerancePct: 0.01, MinDistancePct: -0.01},
+		{TolerancePct: 0.01, MinDistancePct: math.NaN()},
+		{TolerancePct: 0.01, MinDistancePct: math.Inf(-1)},
+	} {
+		if _, err := SupportResistance(rows, opts); !errors.Is(err, ErrInvalidOption) {
+			t.Errorf("opts %+v: err = %v, mau ErrInvalidOption", opts, err)
+		}
+	}
+}
+
 func TestSupportResistanceEmptyLevelsJSON(t *testing.T) {
 	rows := makeWeeklyCandles(20, func(int) (float64, float64, float64, float64) {
 		return 100, 100, 100, 100
@@ -243,6 +346,25 @@ func swingPattern(week int) (open, high, low, close float64) {
 		return 85, 90, 80, 85
 	default:
 		return 100, 105, 95, 100
+	}
+}
+
+// splitLevelPattern punya dua resistance berdekatan (120 & 122), satu
+// resistance dekat harga (105), dan dua support berdekatan (80 & 81).
+func splitLevelPattern(week int) (open, high, low, close float64) {
+	switch week {
+	case 2:
+		return 110, 120, 110, 110
+	case 7:
+		return 110, 122, 110, 110
+	case 12:
+		return 100, 105, 100, 100
+	case 4:
+		return 90, 100, 80, 90
+	case 9:
+		return 90, 100, 81, 90
+	default:
+		return 100, 100, 100, 100
 	}
 }
 

@@ -58,6 +58,17 @@ func SupportResistance(rows []Candle, opts SROptions) (SRResult, error) {
 	if math.IsNaN(opts.TolerancePct) || math.IsInf(opts.TolerancePct, 0) || opts.TolerancePct <= 0 {
 		return SRResult{}, fmt.Errorf("%w: TolerancePct harus > 0 dan finite", ErrInvalidOption)
 	}
+	for _, o := range [...]struct {
+		name  string
+		value float64
+	}{
+		{"ClusterTolerancePct", opts.ClusterTolerancePct},
+		{"MinDistancePct", opts.MinDistancePct},
+	} {
+		if math.IsNaN(o.value) || math.IsInf(o.value, 0) || o.value < 0 {
+			return SRResult{}, fmt.Errorf("%w: %s harus >= 0 dan finite", ErrInvalidOption, o.name)
+		}
+	}
 
 	opts = opts.withDefaults()
 	if opts.Window < 1 || opts.MaxLevels < 1 || opts.MinWeeks < 1 {
@@ -96,14 +107,14 @@ func SupportResistance(rows []Candle, opts SROptions) (SRResult, error) {
 		}
 	}
 
-	cluster := func(prices []float64) []SRLevel {
+	cluster := func(prices []float64, tolerancePct float64) []SRLevel {
 		if len(prices) == 0 {
 			return nil
 		}
 
 		sort.Float64s(prices)
 		levels := make([]SRLevel, 0, len(prices))
-		tolerance := 1.0 + opts.TolerancePct
+		tolerance := 1.0 + tolerancePct
 
 		var currentMin, currentMax float64
 		var currentCount int
@@ -127,17 +138,17 @@ func SupportResistance(rows []Candle, opts SROptions) (SRResult, error) {
 		return levels
 	}
 
-	tolerance := currentPrice * opts.TolerancePct
+	minDistance := currentPrice * opts.MinDistancePct
 	resistances := make([]SRLevel, 0)
 	supports := make([]SRLevel, 0)
 
-	for _, r := range cluster(swingHighs) {
-		if r.Price > currentPrice+tolerance {
+	for _, r := range cluster(swingHighs, opts.ClusterTolerancePct) {
+		if r.Price > currentPrice+minDistance {
 			resistances = append(resistances, r)
 		}
 	}
-	for _, s := range cluster(swingLows) {
-		if s.Price < currentPrice-tolerance {
+	for _, s := range cluster(swingLows, opts.ClusterTolerancePct) {
+		if s.Price < currentPrice-minDistance {
 			supports = append(supports, s)
 		}
 	}
