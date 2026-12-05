@@ -25,7 +25,7 @@ library Go.
 ## Instalasi
 
 ```bash
-go get github.com/MinatoAka/chronos-calc/v2@v2.0.0
+go get github.com/MinatoAka/chronos-calc/v2@v2.1.0
 ```
 
 Membutuhkan Go 1.26 atau lebih baru.
