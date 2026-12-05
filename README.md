@@ -135,7 +135,7 @@ palsu.
 | `SMATrend` | 2 candle (`SMA50`/`SMA200` bernilai `nil` kalau data belum cukup) |
 | `EMATrend` | 50 candle |
 | `EMACross` | 21 candle |
-| `Seasonality` | 365 baris harian; bulan pertama/terakhir yang belum lengkap dibuang |
+| `Seasonality` | 365 baris harian; bulan pertama/terakhir yang belum lengkap dibuang, bulan hilang dilewati |
 | `SupportResistance` | 10 minggu (default) |
 
 Fungsi `*With` memakai syarat `long` atau `period` masing-masing.

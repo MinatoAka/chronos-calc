@@ -14,7 +14,10 @@ var monthNames = [...]string{
 // Seasonality menghitung statistik return bulanan per bulan kalender.
 //
 // Bulan pertama/terakhir yang datanya belum sampai akhir bulan dibuang, karena
-// close terakhirnya bukan close akhir bulan.
+// close terakhirnya bukan close akhir bulan. Return bulanan hanya dihitung
+// untuk dua bulan yang berurutan; kalau ada bulan yang hilang, return yang
+// melompati bulan tersebut dilewati supaya tidak diatribusikan ke bulan
+// berikutnya.
 func Seasonality(rows []Candle) (SeasonalityResult, error) {
 	norm, err := normalize(rows)
 	if err != nil {
@@ -60,12 +63,20 @@ func Seasonality(rows []Candle) (SeasonalityResult, error) {
 	}
 	returns := make([]monthlyReturn, 0, len(keys)-1)
 	for i := 1; i < len(keys); i++ {
+		// Bulan hilang: return dari dua bulan lalu tidak boleh dicatat sebagai
+		// return bulan ini, karena bukan return satu bulan.
+		if !isConsecutiveMonth(keys[i-1], keys[i]) {
+			continue
+		}
 		prev := closeByMonth[keys[i-1]]
 		cur := closeByMonth[keys[i]]
 		returns = append(returns, monthlyReturn{
 			month: monthByKey[keys[i]],
 			ret:   (cur - prev) / prev,
 		})
+	}
+	if len(returns) == 0 {
+		return SeasonalityResult{}, fmt.Errorf("%w: tidak ada bulan berurutan untuk dihitung return-nya", ErrNotEnoughData)
 	}
 
 	byMonth := make(map[time.Month][]float64, 12)
@@ -119,6 +130,16 @@ func winrate(values []float64) float64 {
 		}
 	}
 	return float64(win) / float64(len(values))
+}
+
+// isConsecutiveMonth bernilai true kalau next adalah bulan kalender tepat
+// setelah prev. Dipakai untuk melewati return yang melompati bulan hilang.
+func isConsecutiveMonth(prev, next string) bool {
+	t, err := time.Parse("2006-01", prev)
+	if err != nil {
+		return false
+	}
+	return t.AddDate(0, 1, 0).Format("2006-01") == next
 }
 
 // isMonthEnd bernilai true kalau date adalah hari terakhir pada bulannya.
