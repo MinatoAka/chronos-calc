@@ -4,53 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"time"
 )
-
-// AggregateWeekly menggabungkan candle harian menjadi candle mingguan.
-// Input disortir dan divalidasi dulu, jadi tidak perlu sudah terurut.
-// Tanggal candle mingguan adalah hari Senin pada minggu tersebut.
-func AggregateWeekly(rows []Candle) ([]Candle, error) {
-	norm, err := normalize(rows)
-	if err != nil {
-		return nil, err
-	}
-	return aggregateWeekly(norm), nil
-}
-
-func aggregateWeekly(rows []Candle) []Candle {
-	weekly := make([]Candle, 0, len(rows)/7+1)
-	for _, r := range rows {
-		monday := weekStart(r.Date)
-		if len(weekly) == 0 || weekly[len(weekly)-1].Date != monday {
-			c := r
-			c.Date = monday
-			weekly = append(weekly, c)
-			continue
-		}
-
-		w := &weekly[len(weekly)-1]
-		if r.High > w.High {
-			w.High = r.High
-		}
-		if r.Low < w.Low {
-			w.Low = r.Low
-		}
-		w.Close = r.Close
-		w.Volume += r.Volume
-	}
-	return weekly
-}
-
-// weekStart mengembalikan tanggal Senin pada minggu tanggal date (UTC).
-func weekStart(date string) string {
-	t, err := time.Parse(DateLayout, date)
-	if err != nil {
-		return date
-	}
-	offset := (int(t.Weekday()) + 6) % 7 // Senin=0 ... Minggu=6
-	return t.AddDate(0, 0, -offset).Format(DateLayout)
-}
 
 // SupportResistance mencari level support/resistance dari swing high/low
 // mingguan.

@@ -6,8 +6,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Library perhitungan indikator teknikal untuk data OHLCV: SMA, EMA, seasonality
-bulanan, dan support/resistance mingguan. Tanpa dependensi selain standard
-library Go.
+bulanan, agregasi candle harian menjadi mingguan/bulanan/tahunan, dan
+support/resistance mingguan. Tanpa dependensi selain standard library Go.
 
 ## Fitur
 
@@ -15,6 +15,8 @@ library Go.
 - **EMA** — exponential moving average dengan seed SMA, plus perbandingan dua
   periode dan deteksi cross terhadap harga.
 - **Seasonality** — statistik return bulanan (mean, median, winrate, N).
+- **Agregasi candle** — gabungkan candle harian menjadi mingguan, bulanan,
+  atau tahunan.
 - **Support & Resistance** — swing high/low mingguan dengan clustering yang
   toleransinya bisa diatur.
 - **Fungsi murni** — input tidak pernah diubah, aman dipakai bersamaan.
@@ -68,7 +70,9 @@ func main() {
 | `EMACross` | `EMACross(rows []Candle) (EMACrossResult, error)` | Deteksi Close menembus EMA20 |
 | `EMACrossWith` | `EMACrossWith(rows []Candle, period int) (EMACrossResult, error)` | Cross dengan periode bebas |
 | `Seasonality` | `Seasonality(rows []Candle) (SeasonalityResult, error)` | Statistik return bulanan |
-| `AggregateWeekly` | `AggregateWeekly(rows []Candle) ([]Candle, error)` | Gabungkan candle harian jadi mingguan |
+| `AggregateWeekly` | `AggregateWeekly(rows []Candle) ([]Candle, error)` | Gabungkan candle harian jadi mingguan (tanggal Senin) |
+| `AggregateMonthly` | `AggregateMonthly(rows []Candle) ([]Candle, error)` | Gabungkan candle harian jadi bulanan (tanggal hari pertama) |
+| `AggregateYearly` | `AggregateYearly(rows []Candle) ([]Candle, error)` | Gabungkan candle harian jadi tahunan (tanggal 1 Januari) |
 | `SupportResistance` | `SupportResistance(rows []Candle, opts SROptions) (SRResult, error)` | Swing high/low mingguan |
 
 ### Tipe hasil
@@ -144,6 +148,7 @@ palsu.
 | `EMATrend` | 50 candle |
 | `EMACross` | 21 candle |
 | `Seasonality` | 365 baris harian; bulan pertama/terakhir yang belum lengkap dibuang, bulan hilang dilewati |
+| `AggregateWeekly` / `AggregateMonthly` / `AggregateYearly` | 1 candle; periode terakhir yang belum selesai tetap disertakan |
 | `SupportResistance` | 10 minggu (default) |
 
 Fungsi `*With` memakai syarat `long` atau `period` masing-masing.
