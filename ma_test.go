@@ -68,15 +68,23 @@ func TestEMA(t *testing.T) {
 	}
 }
 
-func TestEMASeries(t *testing.T) {
-	series, err := emaSeries([]float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, 5)
+func TestEMALastTwo(t *testing.T) {
+	// Series penuhnya adalah [3 3 3 3 3 4 5 6 7 8]; prev adalah index kedua
+	// terakhir.
+	prev, last, err := emaLastTwo([]float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, 5)
 	if err != nil {
-		t.Fatalf("emaSeries: %v", err)
+		t.Fatalf("emaLastTwo: %v", err)
 	}
-	want := []float64{3, 3, 3, 3, 3, 4, 5, 6, 7, 8}
-	for i := range want {
-		if series[i] != want[i] {
-			t.Errorf("series[%d] = %v, mau %v", i, series[i], want[i])
-		}
+	if prev != 7 || last != 8 {
+		t.Errorf("prev, last = %v, %v, mau 7, 8", prev, last)
+	}
+
+	// Saat data hanya sepanjang period, prev dan last sama-sama seed SMA.
+	prev, last, err = emaLastTwo([]float64{1, 2, 3, 4, 5}, 5)
+	if err != nil {
+		t.Fatalf("emaLastTwo: %v", err)
+	}
+	if prev != 3 || last != 3 {
+		t.Errorf("prev, last = %v, %v, mau 3, 3 (seed)", prev, last)
 	}
 }

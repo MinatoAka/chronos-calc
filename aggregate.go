@@ -10,7 +10,7 @@ func AggregateWeekly(rows []Candle) ([]Candle, error) {
 	if err != nil {
 		return nil, err
 	}
-	return aggregateBy(norm, weekStart, len(norm)/7+1), nil
+	return aggregateWeekly(norm), nil
 }
 
 // AggregateMonthly menggabungkan candle harian menjadi candle bulanan.
@@ -23,7 +23,7 @@ func AggregateMonthly(rows []Candle) ([]Candle, error) {
 	if err != nil {
 		return nil, err
 	}
-	return aggregateBy(norm, monthStart, len(norm)/28+1), nil
+	return aggregateBy(norm, aggMonthly, len(norm)/28+1), nil
 }
 
 // AggregateYearly menggabungkan candle harian menjadi candle tahunan.
@@ -36,22 +36,57 @@ func AggregateYearly(rows []Candle) ([]Candle, error) {
 	if err != nil {
 		return nil, err
 	}
-	return aggregateBy(norm, yearStart, len(norm)/365+1), nil
+	return aggregateBy(norm, aggYearly, len(norm)/365+1), nil
 }
 
+type aggKind int
+
+const (
+	aggWeekly aggKind = iota
+	aggMonthly
+	aggYearly
+)
+
 func aggregateWeekly(rows []Candle) []Candle {
-	return aggregateBy(rows, weekStart, len(rows)/7+1)
+	return aggregateBy(rows, aggWeekly, len(rows)/7+1)
 }
 
 // aggregateBy mengelompokkan candle yang sudah dinormalize (terurut naik)
-// per periode yang ditentukan startOf: Open dari candle pertama, High
+// per periode yang ditentukan kind: Open dari candle pertama, High
 // tertinggi, Low terendah, Close dari candle terakhir, dan Volume
 // dijumlahkan. capacity hanya petunjuk kapasitas slice hasil.
-func aggregateBy(rows []Candle, startOf func(date string) string, capacity int) []Candle {
+//
+// Deteksi periode baru tidak mem-parse tanggal per candle: bulanan/tahunan
+// memakai slice string "YYYY-MM"/"YYYY" dari tanggal yang sudah tervalidasi,
+// sedangkan mingguan membandingkan tanggal dengan hari Minggu periode
+// berjalan yang hanya dihitung ulang saat minggunya berganti.
+func aggregateBy(rows []Candle, kind aggKind, capacity int) []Candle {
 	out := make([]Candle, 0, capacity)
+	var curKey string // bulanan: "YYYY-MM", tahunan: "YYYY", mingguan: Minggu periode berjalan
 	for _, r := range rows {
-		start := startOf(r.Date)
-		if len(out) == 0 || out[len(out)-1].Date != start {
+		var start string
+		isNew := false
+		switch kind {
+		case aggWeekly:
+			if len(out) == 0 || r.Date > curKey {
+				start = weekStart(r.Date)
+				curKey = weekEnd(start)
+				isNew = true
+			}
+		case aggMonthly:
+			if len(out) == 0 || r.Date[:7] != curKey {
+				curKey = r.Date[:7]
+				start = curKey + "-01"
+				isNew = true
+			}
+		case aggYearly:
+			if len(out) == 0 || r.Date[:4] != curKey {
+				curKey = r.Date[:4]
+				start = curKey + "-01-01"
+				isNew = true
+			}
+		}
+		if isNew {
 			c := r
 			c.Date = start
 			out = append(out, c)
@@ -81,20 +116,11 @@ func weekStart(date string) string {
 	return t.AddDate(0, 0, -offset).Format(DateLayout)
 }
 
-// monthStart mengembalikan tanggal hari pertama pada bulan tanggal date (UTC).
-func monthStart(date string) string {
-	t, err := time.Parse(DateLayout, date)
+// weekEnd mengembalikan tanggal Minggu dari tanggal Senin yang diberikan.
+func weekEnd(monday string) string {
+	t, err := time.Parse(DateLayout, monday)
 	if err != nil {
-		return date
+		return monday
 	}
-	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC).Format(DateLayout)
-}
-
-// yearStart mengembalikan tanggal 1 Januari pada tahun tanggal date (UTC).
-func yearStart(date string) string {
-	t, err := time.Parse(DateLayout, date)
-	if err != nil {
-		return date
-	}
-	return time.Date(t.Year(), time.January, 1, 0, 0, 0, 0, time.UTC).Format(DateLayout)
+	return t.AddDate(0, 0, 6).Format(DateLayout)
 }

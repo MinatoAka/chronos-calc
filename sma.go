@@ -15,24 +15,28 @@ func SMATrend(rows []Candle) (SMATrendResult, error) {
 		return SMATrendResult{}, fmt.Errorf("%w: butuh minimal 2 candle", ErrNotEnoughData)
 	}
 
-	closes := closesOf(norm)
 	last := norm[len(norm)-1]
 
 	return SMATrendResult{
 		Pair:      last.Pair,
 		AsOf:      last.Date,
 		Close:     last.Close,
-		SMA20:     smaPtr(closes, 20),
-		SMA50:     smaPtr(closes, 50),
-		SMA200:    smaPtr(closes, 200),
+		SMA20:     smaCandlePtr(norm, 20),
+		SMA50:     smaCandlePtr(norm, 50),
+		SMA200:    smaCandlePtr(norm, 200),
 		RowsCount: len(norm),
 	}, nil
 }
 
-func smaPtr(values []float64, period int) *float64 {
-	v, err := SMA(values, period)
-	if err != nil {
+// smaCandlePtr menghitung SMA dari period Close terakhir pada candle yang
+// sudah dinormalize, atau nil kalau data belum cukup.
+func smaCandlePtr(rows []Candle, period int) *float64 {
+	if len(rows) < period {
 		return nil
 	}
-	return ptr(v)
+	var sum float64
+	for _, r := range rows[len(rows)-period:] {
+		sum += r.Close
+	}
+	return ptr(sum / float64(period))
 }

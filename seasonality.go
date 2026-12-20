@@ -2,8 +2,7 @@ package chronoscalc
 
 import (
 	"fmt"
-	"sort"
-	"time"
+	"slices"
 )
 
 var monthNames = [...]string{
@@ -27,51 +26,51 @@ func Seasonality(rows []Candle) (SeasonalityResult, error) {
 		return SeasonalityResult{}, fmt.Errorf("%w: butuh minimal %d baris, tersedia %d", ErrNotEnoughData, MinCandlesSeasonality, len(norm))
 	}
 
-	closeByMonth := make(map[string]float64)
-	monthByKey := make(map[string]time.Month)
-	lastByMonth := make(map[string]string)
+	// norm sudah terurut naik, jadi bulan-bulan muncul berurutan: cukup satu
+	// pass streaming untuk mengumpulkan close akhir tiap bulan, tanpa map.
+	type monthSegment struct {
+		key      string // "YYYY-MM"
+		month    int    // 1-12
+		lastDate string
+		close    float64
+	}
+	segments := make([]monthSegment, 0, len(norm)/28+1)
 	for _, c := range norm {
-		t, err := time.Parse(DateLayout, c.Date)
-		if err != nil {
-			return SeasonalityResult{}, fmt.Errorf("%w: %v", ErrInvalidCandle, err)
+		key := c.Date[:7]
+		if len(segments) == 0 || segments[len(segments)-1].key != key {
+			_, month, _, _ := dateParts(c.Date)
+			segments = append(segments, monthSegment{key: key, month: month})
 		}
-		key := t.Format("2006-01")
-		closeByMonth[key] = c.Close
-		monthByKey[key] = t.Month()
-		lastByMonth[key] = c.Date
+		seg := &segments[len(segments)-1]
+		seg.close = c.Close
+		seg.lastDate = c.Date
 	}
 
-	keys := make([]string, 0, len(closeByMonth))
-	for key := range closeByMonth {
-		keys = append(keys, key)
+	if !isMonthEnd(segments[0].lastDate) {
+		segments = segments[1:]
 	}
-	sort.Strings(keys) // format "2006-01" terurut sama dengan kronologis
-
-	if !isMonthEnd(lastByMonth[keys[0]]) {
-		keys = keys[1:]
+	if len(segments) > 0 && !isMonthEnd(segments[len(segments)-1].lastDate) {
+		segments = segments[:len(segments)-1]
 	}
-	if len(keys) > 0 && !isMonthEnd(lastByMonth[keys[len(keys)-1]]) {
-		keys = keys[:len(keys)-1]
-	}
-	if len(keys) < 2 {
+	if len(segments) < 2 {
 		return SeasonalityResult{}, fmt.Errorf("%w: butuh minimal 2 bulan penuh", ErrNotEnoughData)
 	}
 
 	type monthlyReturn struct {
-		month time.Month
+		month int
 		ret   float64
 	}
-	returns := make([]monthlyReturn, 0, len(keys)-1)
-	for i := 1; i < len(keys); i++ {
+	returns := make([]monthlyReturn, 0, len(segments)-1)
+	for i := 1; i < len(segments); i++ {
 		// Bulan hilang: return dari dua bulan lalu tidak boleh dicatat sebagai
 		// return bulan ini, karena bukan return satu bulan.
-		if !isConsecutiveMonth(keys[i-1], keys[i]) {
+		if !isConsecutiveMonth(segments[i-1].key, segments[i].key) {
 			continue
 		}
-		prev := closeByMonth[keys[i-1]]
-		cur := closeByMonth[keys[i]]
+		prev := segments[i-1].close
+		cur := segments[i].close
 		returns = append(returns, monthlyReturn{
-			month: monthByKey[keys[i]],
+			month: segments[i].month,
 			ret:   (cur - prev) / prev,
 		})
 	}
@@ -79,17 +78,17 @@ func Seasonality(rows []Candle) (SeasonalityResult, error) {
 		return SeasonalityResult{}, fmt.Errorf("%w: tidak ada bulan berurutan untuk dihitung return-nya", ErrNotEnoughData)
 	}
 
-	byMonth := make(map[time.Month][]float64, 12)
+	var byMonth [12][]float64
 	for _, r := range returns {
-		byMonth[r.month] = append(byMonth[r.month], r.ret)
+		byMonth[r.month-1] = append(byMonth[r.month-1], r.ret)
 	}
 
 	matrix := make([]SeasonalityRow, 0, 12)
-	for m := time.January; m <= time.December; m++ {
-		arr := byMonth[m]
-		row := SeasonalityRow{Month: int(m), Name: monthNames[int(m)-1]}
+	for m := 1; m <= 12; m++ {
+		arr := byMonth[m-1]
+		row := SeasonalityRow{Month: m, Name: monthNames[m-1]}
 		if len(arr) > 0 {
-			sort.Float64s(arr)
+			slices.Sort(arr)
 			row.Mean = ptr(mean(arr))
 			row.Median = ptr(median(arr))
 			row.Winrate = ptr(winrate(arr))
@@ -101,8 +100,8 @@ func Seasonality(rows []Candle) (SeasonalityResult, error) {
 	return SeasonalityResult{
 		Matrix:      matrix,
 		MonthsTotal: len(returns),
-		FromMonth:   keys[0],
-		ToMonth:     keys[len(keys)-1],
+		FromMonth:   segments[0].key,
+		ToMonth:     segments[len(segments)-1].key,
 	}, nil
 }
 
@@ -114,6 +113,7 @@ func mean(values []float64) float64 {
 	return sum / float64(len(values))
 }
 
+// median mengasumsikan values sudah terurut naik.
 func median(values []float64) float64 {
 	n := len(values)
 	if n%2 == 1 {
@@ -134,19 +134,19 @@ func winrate(values []float64) float64 {
 
 // isConsecutiveMonth bernilai true kalau next adalah bulan kalender tepat
 // setelah prev. Dipakai untuk melewati return yang melompati bulan hilang.
+// Kedua key berformat "YYYY-MM".
 func isConsecutiveMonth(prev, next string) bool {
-	t, err := time.Parse("2006-01", prev)
-	if err != nil {
-		return false
-	}
-	return t.AddDate(0, 1, 0).Format("2006-01") == next
+	return len(prev) == 7 && len(next) == 7 && monthIndex(next) == monthIndex(prev)+1
+}
+
+func monthIndex(key string) int {
+	y, _ := digits(key, 0, 4)
+	m, _ := digits(key, 5, 7)
+	return y*12 + m
 }
 
 // isMonthEnd bernilai true kalau date adalah hari terakhir pada bulannya.
 func isMonthEnd(date string) bool {
-	t, err := time.Parse(DateLayout, date)
-	if err != nil {
-		return false
-	}
-	return t.AddDate(0, 0, 1).Month() != t.Month()
+	y, m, d, ok := dateParts(date)
+	return ok && d == daysInMonth(y, m)
 }

@@ -3,7 +3,7 @@ package chronoscalc
 import (
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 )
 
 // SupportResistance mencari level support/resistance dari swing high/low
@@ -46,6 +46,9 @@ func SupportResistance(rows []Candle, opts SROptions) (SRResult, error) {
 	for i := window; i < len(weekly)-window; i++ {
 		isHigh, isLow := true, true
 		for j := 1; j <= window; j++ {
+			if !isHigh && !isLow {
+				break
+			}
 			if weekly[i].High <= weekly[i-j].High || weekly[i].High <= weekly[i+j].High {
 				isHigh = false
 			}
@@ -66,7 +69,7 @@ func SupportResistance(rows []Candle, opts SROptions) (SRResult, error) {
 			return nil
 		}
 
-		sort.Float64s(prices)
+		slices.Sort(prices)
 		levels := make([]SRLevel, 0, len(prices))
 		tolerance := 1.0 + tolerancePct
 
@@ -107,10 +110,10 @@ func SupportResistance(rows []Candle, opts SROptions) (SRResult, error) {
 		}
 	}
 
-	// Resistance ascending (terdekat di atas lebih dulu),
-	// support descending (terdekat di bawah lebih dulu).
-	sort.Slice(resistances, func(i, j int) bool { return resistances[i].Price < resistances[j].Price })
-	sort.Slice(supports, func(i, j int) bool { return supports[i].Price > supports[j].Price })
+	// cluster menghasilkan level ascending, jadi resistances sudah terurut
+	// ascending (terdekat di atas lebih dulu); supports cukup dibalik agar
+	// terdekat di bawah lebih dulu.
+	slices.Reverse(supports)
 
 	if len(resistances) > opts.MaxLevels {
 		resistances = resistances[:opts.MaxLevels]
