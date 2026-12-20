@@ -27,7 +27,7 @@ support/resistance mingguan. Tanpa dependensi selain standard library Go.
 ## Instalasi
 
 ```bash
-go get github.com/MinatoAka/chronos-calc/v2@v2.2.0
+go get github.com/MinatoAka/chronos-calc/v2@v2.2.1
 ```
 
 Membutuhkan Go 1.26 atau lebih baru.
