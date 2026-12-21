@@ -14,6 +14,9 @@ support/resistance mingguan. Tanpa dependensi selain standard library Go.
 - **SMA** — rata-rata sederhana dengan periode bebas, plus profil SMA 20/50/200.
 - **EMA** — exponential moving average dengan seed SMA, plus perbandingan dua
   periode dan deteksi cross terhadap harga.
+- **RSI, MACD, Bollinger, ATR** — momentum dan volatilitas gaya skalar seperti
+  SMA/EMA: RSI dan ATR memakai smoothing Wilder, MACD bawaan 12/26/9 lengkap
+  dengan signal dan histogram, Bollinger memakai deviasi standar populasi.
 - **Seasonality** — statistik return bulanan (mean, median, winrate, N).
 - **Agregasi candle** — gabungkan candle harian menjadi mingguan, bulanan,
   atau tahunan.
@@ -27,7 +30,7 @@ support/resistance mingguan. Tanpa dependensi selain standard library Go.
 ## Instalasi
 
 ```bash
-go get github.com/MinatoAka/chronos-calc/v2@v2.2.1
+go get github.com/MinatoAka/chronos-calc/v2@v2.3.0
 ```
 
 Membutuhkan Go 1.26 atau lebih baru.
@@ -69,11 +72,23 @@ func main() {
 | `EMATrendWith` | `EMATrendWith(rows []Candle, short, long int) (EMATrendResult, error)` | Bandingkan dua periode bebas |
 | `EMACross` | `EMACross(rows []Candle) (EMACrossResult, error)` | Deteksi Close menembus EMA20 |
 | `EMACrossWith` | `EMACrossWith(rows []Candle, period int) (EMACrossResult, error)` | Cross dengan periode bebas |
+| `RSI` | `RSI(values []float64, period int) (float64, error)` | RSI smoothing Wilder, nilai terakhir |
+| `MACD` | `MACD(values []float64) (MACDResult, error)` | MACD 12/26/9 + signal + histogram |
+| `MACDWith` | `MACDWith(values []float64, short, long, signal int) (MACDResult, error)` | MACD dengan periode bebas |
+| `Bollinger` | `Bollinger(values []float64) (BollingerResult, error)` | Bollinger Bands 20 dengan deviasi 2.0 |
+| `BollingerWith` | `BollingerWith(values []float64, period int, deviations float64) (BollingerResult, error)` | Bollinger dengan periode/deviasi bebas |
+| `ATR` | `ATR(rows []Candle, period int) (float64, error)` | Average True Range smoothing Wilder |
 | `Seasonality` | `Seasonality(rows []Candle) (SeasonalityResult, error)` | Statistik return bulanan |
 | `AggregateWeekly` | `AggregateWeekly(rows []Candle) ([]Candle, error)` | Gabungkan candle harian jadi mingguan (tanggal Senin) |
 | `AggregateMonthly` | `AggregateMonthly(rows []Candle) ([]Candle, error)` | Gabungkan candle harian jadi bulanan (tanggal hari pertama) |
 | `AggregateYearly` | `AggregateYearly(rows []Candle) ([]Candle, error)` | Gabungkan candle harian jadi tahunan (tanggal 1 Januari) |
 | `SupportResistance` | `SupportResistance(rows []Candle, opts SROptions) (SRResult, error)` | Swing high/low mingguan |
+
+RSI dan ATR memakai smoothing Wilder (rata-rata pertama dari SMA, lalu
+`(avg*(period-1)+nilai)/period`). RSI harga datar menghasilkan 50. Bollinger
+memakai standar deviasi populasi dari window terakhir. Garis signal MACD
+di-seed dari SMA signal nilai MACD pertama (mulai index `long-1`), sama
+seperti seed EMA pada library ini.
 
 ### Tipe hasil
 
@@ -147,6 +162,10 @@ palsu.
 | `SMATrend` | 2 candle (`SMA50`/`SMA200` bernilai `nil` kalau data belum cukup) |
 | `EMATrend` | 50 candle |
 | `EMACross` | 21 candle |
+| `RSI` | `period+1` nilai |
+| `MACD` | `long+signal-1` nilai (bawaan: 34 nilai) |
+| `Bollinger` | `period` nilai (bawaan: 20 nilai) |
+| `ATR` | `period+1` candle |
 | `Seasonality` | 365 baris harian; bulan pertama/terakhir yang belum lengkap dibuang, bulan hilang dilewati |
 | `AggregateWeekly` / `AggregateMonthly` / `AggregateYearly` | 1 candle; periode terakhir yang belum selesai tetap disertakan |
 | `SupportResistance` | 10 minggu (default) |
@@ -180,6 +199,10 @@ gofmt -l .
 go vet ./...
 go test -race -count=1 ./...
 ```
+
+Race test hanya dijalankan di CI (GitHub Actions), bukan lokal. Suite saat
+ini: 63 fungsi test dengan 84 entri lulus termasuk subtest — rinciannya di
+[docs/hasil-test.md](docs/hasil-test.md).
 
 ## Lisensi
 
