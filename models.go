@@ -79,6 +79,22 @@ type EMACrossResult struct {
 	RowsCount int       `json:"rows_count"`
 }
 
+// MACDResult adalah nilai terakhir garis MACD, garis signal, dan
+// histogramnya (MACD - Signal).
+type MACDResult struct {
+	MACD      float64 `json:"macd"`
+	Signal    float64 `json:"signal"`
+	Histogram float64 `json:"histogram"`
+}
+
+// BollingerResult adalah band atas, tengah (SMA), dan bawah Bollinger
+// terakhir.
+type BollingerResult struct {
+	Upper  float64 `json:"upper"`
+	Middle float64 `json:"middle"`
+	Lower  float64 `json:"lower"`
+}
+
 // SeasonalityRow adalah statistik return untuk satu bulan kalender.
 type SeasonalityRow struct {
 	Month   int      `json:"month"`
